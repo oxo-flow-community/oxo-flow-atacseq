@@ -1,9 +1,15 @@
 # oxo-flow-atacseq — ATAC-seq: peak calling and QC
 
+<!-- oxo-flow-badges:start -->
+[![oxo-flow](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/oxo-flow-community/oxo-flow-community.github.io/status/badges/oxo-flow-atacseq-rating.json&cacheSeconds=300)](https://oxo-flow-community.github.io/status/)
+[![live](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/oxo-flow-community/oxo-flow-community.github.io/status/badges/oxo-flow-atacseq-live.json&cacheSeconds=300)](https://oxo-flow-community.github.io/status/)
+[![upstream](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/oxo-flow-community/oxo-flow-community.github.io/status/badges/oxo-flow-atacseq-upstream.json&cacheSeconds=300)](https://oxo-flow-community.github.io/status/)
+<!-- oxo-flow-badges:end -->
+
 [![CI](https://github.com/oxo-flow-community/oxo-flow-atacseq/actions/workflows/ci.yml/badge.svg)](https://github.com/oxo-flow-community/oxo-flow-atacseq/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-> ★ Verified · ⇄ Official port of [`nf-core/atacseq`](https://github.com/nf-core/atacseq) @ `2.1.2` — same tools, same versions, same commands. Part of the [oxo-flow-community catalog](https://oxo-flow-community.github.io/).
+> ⇄ Official port of [`nf-core/atacseq`](https://github.com/nf-core/atacseq) @ `2.1.2` — same tools, same versions, same commands. Part of the [oxo-flow-community catalog](https://oxo-flow-community.github.io/).
 
 ATAC-seq (Assay for Transposase-Accessible Chromatin) analysis for a
 cohort of samples: raw-read QC (FastQC), adapter trimming (Trim Galore),

@@ -90,12 +90,11 @@ paired-end branch (`config.paired=true`) reads
 **Compute**: up to **12 CPUs / 72 GB per rule** (trimming, alignment and
 deepTools rules are the heaviest); a few rules need as little as 1 CPU / 6 GB.
 
-**Tools**: a mixed delivery — 46 of 49 rules run in **pinned Docker images**
-(`biocontainers/*` tags, e.g. `biocontainers/macs2:2.2.7.1--py38h4a8c8d9_3`),
-executed by oxo-flow via Docker or Singularity; the remaining three rules
-(`picard_mergesamfiles`, `picard_markduplicates`, `merge_replicates`) share
-one **pinned conda env** at `envs/picard-samtools.yaml` (picard 3.0.0,
-samtools 1.17), which requires conda/mamba at runtime.
+**Tools**: every rule runs in a **pinned conda env** under `envs/*.yaml`
+(tool versions mirror the upstream biocontainers tags, e.g. macs2 2.2.7.1,
+fastqc 0.11.9; multi-tool containers are decomposed into exactly the tools
+each rule invokes), which requires conda/mamba at runtime — the engine
+creates the envs on first use, and the bench pre-builds them login-side.
 
 ## Usage
 

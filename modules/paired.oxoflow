@@ -45,7 +45,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/fastqc:0.11.9--0"
+conda = "envs/fastqc.yaml"
 
 [[rules]]
 name = "trimgalore_pe"
@@ -87,7 +87,7 @@ threads = 12
 memory = "72G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/trim-galore:0.6.7--hdfd78af_0"
+conda = "envs/trim-galore.yaml"
 
 [[rules]]
 name = "bwa_mem_pe"
@@ -120,7 +120,7 @@ threads = 12
 memory = "72G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/mulled-v2-fe8faa35dbf6dc65a0f7f5d4ea12e31a79f73e40:219b6c272b25e7e642ae3ff0bf0c5c81a5135ab4-0"
+conda = "envs/bwa-samtools.yaml"
 
 [[rules]]
 name = "bamtools_filter_pe"
@@ -157,7 +157,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/mulled-v2-0560a8046fc82aa4338588eca29ff18edab2c5aa:5687a7da26983502d0a8a9a6b05ed727c740ddc4-0"
+conda = "envs/bamtools-samtools.yaml"
 
 [[rules]]
 name = "pe_name_sort_remove_orphans"
@@ -217,7 +217,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/mulled-v2-57736af1eb98c01010848572c9fec9fff6ffaafd:402e865b8f6af2f3e58c6fc8d57127ff0144b2c7-0"
+conda = "envs/pysam-samtools.yaml"
 
 [[rules]]
 name = "bedtools_genomecov_pe"
@@ -260,7 +260,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/bedtools:2.30.0--hc088bd4_0"
+conda = "envs/bedtools.yaml"
 
 [[rules]]
 name = "plotfingerprint_pe"
@@ -299,7 +299,7 @@ threads = 12
 memory = "72G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/deeptools:3.5.1--py_0"
+conda = "envs/deeptools.yaml"
 
 [[rules]]
 name = "multiqc_pe"
@@ -372,4 +372,4 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/multiqc:1.13--pyhdfd78af_0"
+conda = "envs/multiqc.yaml"

@@ -1,0 +1,9 @@
+# MultiQC 1.13 (upstream container multiqc:1.13--pyhdfd78af_0) predates
+# python 3.11; pin the interpreter era.
+name: multiqc
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.9
+  - multiqc=1.13

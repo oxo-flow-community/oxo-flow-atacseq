@@ -1,0 +1,8 @@
+# bwa + samtools in ONE env, mirroring the upstream mulled image: the .amb index format written by some standalone bwa builds is not readable by others (see ref::bwa_index note).
+name: bwa-samtools
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - bwa=0.7.17
+  - samtools=1.16.1

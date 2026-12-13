@@ -1,0 +1,9 @@
+# Pins mirror the documented upstream mulled env (pysam 0.19.0 + samtools 1.15.1).
+name: pysam-samtools
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - samtools=1.15.1
+  - pysam=0.19.0
+  - python=3.9

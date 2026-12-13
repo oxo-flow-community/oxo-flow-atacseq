@@ -1,0 +1,14 @@
+# DESEQ2_QC: scripts/deseq2_qc.r uses DESeq2, ggplot2, optparse, pheatmap,
+# RColorBrewer. Under r-base=4.1 the solver resolves bioconductor-deseq2 to
+# the 1.3x series shipped by the upstream containers; libraries unpinned.
+name: deseq2
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.1
+  - bioconductor-deseq2
+  - r-ggplot2
+  - r-optparse
+  - r-pheatmap
+  - r-rcolorbrewer

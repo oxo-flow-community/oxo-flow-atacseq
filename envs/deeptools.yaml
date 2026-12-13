@@ -1,0 +1,13 @@
+# deepTools 3.5.1 (upstream container deeptools:3.5.1--py_0). The python /
+# numpy / matplotlib pins are a tested-era trio: left to the solver this env
+# resolved matplotlib>=3.8 against numpy 1.23.5 and died at import
+# ("Matplotlib requires numpy>=1.25", live run 2026-12-13).
+name: deeptools
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.9
+  - deeptools=3.5.1
+  - numpy=1.23.5
+  - matplotlib=3.7.2

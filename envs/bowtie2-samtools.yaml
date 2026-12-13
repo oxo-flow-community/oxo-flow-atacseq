@@ -1,0 +1,7 @@
+name: bowtie2-samtools
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - bowtie2=2.4.5
+  - samtools=1.16.1

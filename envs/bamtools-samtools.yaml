@@ -1,0 +1,7 @@
+name: bamtools-samtools
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - bamtools=2.5.2
+  - samtools=1.17

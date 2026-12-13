@@ -1,0 +1,6 @@
+name: khmer
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - khmer=3.0.0a3

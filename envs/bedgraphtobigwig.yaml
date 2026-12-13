@@ -1,0 +1,6 @@
+name: bedgraphtobigwig
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - ucsc-bedgraphtobigwig=445

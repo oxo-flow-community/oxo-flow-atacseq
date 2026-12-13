@@ -40,4 +40,4 @@ threads = 1
 memory = "6G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/bedtools:2.30.0--hc088bd4_0"
+conda = "envs/bedtools.yaml"

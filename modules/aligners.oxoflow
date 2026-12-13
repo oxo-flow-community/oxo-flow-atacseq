@@ -50,7 +50,7 @@ threads = 12
 memory = "72G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/mulled-v2-ac74a7f02cebcfcc07d8e8d1d750af9c83b4d45a:a0ffedb52808e102887f6ce600d092675bf3528a-0"
+conda = "envs/bowtie2-samtools.yaml"
 
 [[rules]]
 name = "chromap_align"
@@ -97,7 +97,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/mulled-v2-1f09f39f20b1c4ee36581dc81cc323c70e661633:5b2e433ab8b3d1ef098fc944b567fd98caa23f56-0"
+conda = "envs/chromap-samtools.yaml"
 
 [[rules]]
 name = "star_align"
@@ -140,4 +140,4 @@ threads = 12
 memory = "72G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/star:2.6.1d--0"
+conda = "envs/star.yaml"

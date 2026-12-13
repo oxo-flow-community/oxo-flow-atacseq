@@ -145,7 +145,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/fastqc:0.11.9--0"
+conda = "envs/fastqc.yaml"
 
 [[rules]]
 name = "trimgalore"
@@ -176,7 +176,7 @@ threads = 12
 memory = "72G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/trim-galore:0.6.7--hdfd78af_0"
+conda = "envs/trim-galore.yaml"
 
 [[rules]]
 name = "bwa_mem"
@@ -221,7 +221,7 @@ threads = 12
 memory = "72G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/mulled-v2-fe8faa35dbf6dc65a0f7f5d4ea12e31a79f73e40:219b6c272b25e7e642ae3ff0bf0c5c81a5135ab4-0"
+conda = "envs/bwa-samtools.yaml"
 
 [[rules]]
 name = "samtools_sort_stats"
@@ -271,7 +271,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/samtools:1.17--h00cdaf9_0"
+conda = "envs/samtools.yaml"
 
 [[rules]]
 name = "picard_mergesamfiles"
@@ -411,7 +411,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/mulled-v2-0560a8046fc82aa4338588eca29ff18edab2c5aa:5687a7da26983502d0a8a9a6b05ed727c740ddc4-0"
+conda = "envs/bamtools-samtools.yaml"
 
 [[rules]]
 name = "merge_replicates"
@@ -549,7 +549,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/macs2:2.2.7.1--py38h4a8c8d9_3"
+conda = "envs/macs2.yaml"
 
 [[rules]]
 name = "homer_annotatepeaks"
@@ -596,7 +596,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/homer:4.11--pl526hc9558a2_3"
+conda = "envs/homer.yaml"
 
 [[rules]]
 name = "frip_score"
@@ -626,7 +626,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/mulled-v2-8186960447c5cb2faa697666dc1e6d919ad23f3e:3127fcae6b6bdaf8181e21a26ae61231030a9fcb-0"
+conda = "envs/bedtools-samtools.yaml"
 
 [[rules]]
 name = "bedtools_genomecov"
@@ -669,7 +669,7 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/bedtools:2.30.0--hc088bd4_0"
+conda = "envs/bedtools.yaml"
 
 [[rules]]
 name = "ucsc_bedgraphtobigwig"
@@ -697,7 +697,7 @@ threads = 1
 memory = "6G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/ucsc-bedgraphtobigwig:445--h954228d_0"
+conda = "envs/bedgraphtobigwig.yaml"
 
 [[rules]]
 name = "deeptools_plots"
@@ -772,7 +772,7 @@ threads = 12
 memory = "72G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/deeptools:3.5.1--py_0"
+conda = "envs/deeptools.yaml"
 
 [[rules]]
 name = "plotfingerprint"
@@ -812,7 +812,7 @@ threads = 12
 memory = "72G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/deeptools:3.5.1--py_0"
+conda = "envs/deeptools.yaml"
 
 [[rules]]
 name = "multiqc"
@@ -879,4 +879,4 @@ threads = 6
 memory = "36G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/multiqc:1.13--pyhdfd78af_0"
+conda = "envs/multiqc.yaml"

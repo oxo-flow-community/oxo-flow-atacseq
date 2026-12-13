@@ -1,0 +1,10 @@
+# Trim Galore 0.6.7 (upstream container trim-galore:0.6.7--hdfd78af_0);
+# cutadapt arrives as a bioconda dependency. Interpreter pinned to the era
+# the upstream container ships.
+name: trim-galore
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.9
+  - trim-galore=0.6.7

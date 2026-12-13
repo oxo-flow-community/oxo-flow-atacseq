@@ -1,0 +1,6 @@
+name: preseq
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - preseq=3.1.2

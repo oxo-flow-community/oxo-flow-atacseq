@@ -1,0 +1,9 @@
+# MACS2 2.2.7.1 ships on bioconda as a python 3.8 build
+# (upstream container macs2:2.2.7.1--py38h4a8c8d9_3); pin the interpreter.
+name: macs2
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.8
+  - macs2=2.2.7.1

@@ -1,0 +1,14 @@
+# R plot env for PLOT_MACS2_QC / PLOT_HOMER_ANNOTATEPEAKS (scripts copied
+# verbatim from nf-core/atacseq; they use optparse/ggplot2/reshape2/scales).
+# R libraries are left unpinned: pinning them against r-base 4.1 (the era
+# the containers ship) is conflict-prone — the solver picks a coherent set.
+name: r-macs2-qc
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base=4.1
+  - r-ggplot2
+  - r-optparse
+  - r-reshape2
+  - r-scales

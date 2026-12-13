@@ -1,0 +1,7 @@
+name: chromap-samtools
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - chromap=0.2.3
+  - samtools=1.16.1

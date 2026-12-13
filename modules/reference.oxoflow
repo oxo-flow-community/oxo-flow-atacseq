@@ -39,11 +39,12 @@ when = "config.prepare_reference && config.aligner == 'bwa'"
 threads = 6
 memory = "36G"
 
-# Same mulled bwa+samtools build as bwa_mem: the .amb format written by some
-# bwa 0.7.17 biocontainer builds is not readable by this one (live-verified
-# "Parse error reading *.amb" when ref::bwa_index used its own image).
+# Same bwa+samtools env as bwa_mem (envs/bwa-samtools.yaml mirrors the
+# upstream mulled build): the .amb format written by some standalone bwa
+# builds is not readable by others (live-verified "Parse error reading
+# *.amb" when ref::bwa_index used its own image).
 [rules.environment]
-docker = "quay.io/biocontainers/mulled-v2-fe8faa35dbf6dc65a0f7f5d4ea12e31a79f73e40:219b6c272b25e7e642ae3ff0bf0c5c81a5135ab4-0"
+conda = "envs/bwa-samtools.yaml"
 
 [[rules]]
 name = "custom_getchromsizes"
@@ -65,7 +66,7 @@ threads = 1
 memory = "6G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/samtools:1.16.1--h6899075_1"
+conda = "envs/samtools.yaml"
 
 [[rules]]
 name = "khmer_uniquekmers"
@@ -93,7 +94,7 @@ threads = 1
 memory = "6G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/khmer:3.0.0a3--py37haa7609a_2"
+conda = "envs/khmer.yaml"
 
 [[rules]]
 name = "gunzip_gtf"
@@ -117,7 +118,7 @@ threads = 1
 memory = "6G"
 
 [rules.environment]
-docker = "quay.io/nf-core/ubuntu:20.04"
+conda = "envs/core.yaml"
 
 [[rules]]
 name = "gffread"
@@ -143,7 +144,7 @@ threads = 1
 memory = "6G"
 
 [rules.environment]
-docker = "quay.io/biocontainers/gffread:0.12.1--h8b12597_0"
+conda = "envs/gffread.yaml"
 
 [[rules]]
 name = "untar_bwa_index"
@@ -171,7 +172,7 @@ threads = 1
 memory = "6G"
 
 [rules.environment]
-docker = "quay.io/nf-core/ubuntu:20.04"
+conda = "envs/core.yaml"
 
 [[rules]]
 name = "gunzip_gene_bed"
@@ -191,7 +192,7 @@ threads = 1
 memory = "6G"
 
 [rules.environment]
-docker = "quay.io/nf-core/ubuntu:20.04"
+conda = "envs/core.yaml"
 
 [[rules]]
 name = "gunzip_tss_bed"
@@ -211,4 +212,4 @@ threads = 1
 memory = "6G"
 
 [rules.environment]
-docker = "quay.io/nf-core/ubuntu:20.04"
+conda = "envs/core.yaml"

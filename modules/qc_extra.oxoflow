@@ -62,11 +62,14 @@ output = [
 description = "PICARD_COLLECTMULTIPLEMETRICS: alignment/insert-size/quality metrics + PDFs on the filtered BAM (upstream MERGED_LIBRARY_PICARD_COLLECTMULTIPLEMETRICS; picard 3.0.0; SE only — the PE variant over the flT bam is not ported)"
 shell = """
 XMX=$(( {config.picard_xmx_gb} * 1024 ))
+# Per-instance Picard scratch (one instance per sample).
+PICARD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/picard_collectmultiplemetrics.{sample}.XXXXXX")
+trap 'rm -rf "$PICARD_TMP"' EXIT
 picard \\
     -Xmx${XMX}M \\
     CollectMultipleMetrics \\
     --VALIDATION_STRINGENCY LENIENT \\
-    --TMP_DIR tmp \\
+    --TMP_DIR "$PICARD_TMP" \\
     --INPUT {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam \\
     --OUTPUT {config.out_dir}/bwa/merged_library/picard_metrics/{sample}.mLb.clN.CollectMultipleMetrics \\
     --REFERENCE_SEQUENCE {config.reference}

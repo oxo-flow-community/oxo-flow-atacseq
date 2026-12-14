@@ -240,6 +240,14 @@ output = [
 ]
 description = "BEDTOOLS_GENOMECOV: 1e6-read-normalised bedGraph track, paired-end (-pc instead of -fs; upstream BEDTOOLS_GENOMECOV)"
 shell = """
+set -euo pipefail
+
+# Per-instance private scratch: one instance runs per sample and instances
+# execute concurrently in the shared workdir, so a fixed tmp.bg interleaves
+# between samples (the paired sibling of main.oxoflow bedtools_genomecov).
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/genomecov_pe.{sample}.XXXXXX")
+trap 'rm -rf "$SCRATCH"' EXIT
+
 SCALE_FACTOR=$(grep '[0-9] mapped (' $(printf '%s\\n' {input} | tail -1) | awk '{print 1000000/$1}')
 echo $SCALE_FACTOR > {config.out_dir}/bwa/merged_library/bigwig/scale/{sample}.mLb.clN.scale_factor.txt
 
@@ -249,9 +257,9 @@ bedtools \\
     -bg \\
     -scale $SCALE_FACTOR \\
     -pc \\
-> tmp.bg
+> "$SCRATCH/tmp.bg"
 
-bedtools sort -i tmp.bg > {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph
+bedtools sort -i "$SCRATCH/tmp.bg" > {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph
 """
 when = "config.paired"
 

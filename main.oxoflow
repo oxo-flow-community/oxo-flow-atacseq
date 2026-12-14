@@ -310,13 +310,17 @@ output = [
 description = "BAM_MARKDUPLICATES_PICARD: Picard MarkDuplicates + index + stats (upstream 4 processes folded; picard 3.0.0 + samtools 1.17 in one env)"
 shell = """
 XMX=$(( {config.picard_xmx_gb} * 1024 ))
+# Per-instance Picard scratch (one instance per sample; a shared repo-root
+# tmp/ dir is cross-sample scratch).
+PICARD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/picard_markduplicates.{sample}.XXXXXX")
+trap 'rm -rf "$PICARD_TMP"' EXIT
 picard \\
     -Xmx${XMX}M \\
     MarkDuplicates \\
     --ASSUME_SORTED true \\
     --REMOVE_DUPLICATES false \\
     --VALIDATION_STRINGENCY LENIENT \\
-    --TMP_DIR tmp \\
+    --TMP_DIR "$PICARD_TMP" \\
     --INPUT {config.out_dir}/bwa/merged_library/{sample}.mLb.sorted.bam \\
     --OUTPUT {config.out_dir}/bwa/merged_library/{sample}.mLb.mkD.sorted.bam \\
     --REFERENCE_SEQUENCE {config.reference} \\
@@ -452,12 +456,15 @@ if [ -z "$(printf '%s' "{input}" | tr -d '[:space:]')" ]; then
 fi
 INPUT_FLAGS=""
 for bam in {input}; do INPUT_FLAGS="$INPUT_FLAGS --INPUT $bam"; done
+# Per-instance Picard scratch (one instance per merged sample).
+MERGE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/merge_replicates.{sample}.XXXXXX")
+trap 'rm -rf "$MERGE_TMP"' EXIT
 picard \\
     -Xmx${XMX}M \\
     MergeSamFiles \\
     --SORT_ORDER coordinate \\
     --VALIDATION_STRINGENCY LENIENT \\
-    --TMP_DIR tmp \\
+    --TMP_DIR "$MERGE_TMP" \\
     $INPUT_FLAGS \\
     --OUTPUT {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam
 
@@ -649,6 +656,14 @@ output = [
 ]
 description = "BEDTOOLS_GENOMECOV: 1e6-read-normalised bedGraph track (single-end: -fs fragment_size, no -pc)"
 shell = """
+set -euo pipefail
+
+# Per-instance private scratch: one instance runs per sample and instances
+# execute concurrently in the shared workdir, so a fixed tmp.bg interleaves
+# between samples (live failure: "Differing number of BED fields").
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/genomecov.{sample}.XXXXXX")
+trap 'rm -rf "$SCRATCH"' EXIT
+
 SCALE_FACTOR=$(grep '[0-9] mapped (' $(printf '%s\\n' {input} | tail -1) | awk '{print 1000000/$1}')
 echo $SCALE_FACTOR > {config.out_dir}/bwa/merged_library/bigwig/scale/{sample}.mLb.clN.scale_factor.txt
 
@@ -658,9 +673,9 @@ bedtools \\
     -bg \\
     -scale $SCALE_FACTOR \\
     -fs {config.fragment_size} \\
-> tmp.bg
+> "$SCRATCH/tmp.bg"
 
-bedtools sort -i tmp.bg > {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph
+bedtools sort -i "$SCRATCH/tmp.bg" > {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph
 """
 when = "!config.paired"
 

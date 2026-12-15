@@ -28,8 +28,17 @@ output = [
 description = "FASTQC: raw read QC on R1 and R2 (upstream FASTQC, paired-end)"
 shell = """
 set -euo pipefail
-[ ! -f {sample}_1.fastq.gz ] && ln -s {input[0]} {sample}_1.fastq.gz
-[ ! -f {sample}_2.fastq.gz ] && ln -s {input[1]} {sample}_2.fastq.gz
+# fastqc_pe and trimgalore_pe run concurrently in the shared workdir and both
+# stage these symlinks on a fresh run; tolerate an EEXIST race only when the
+# link resolves, otherwise fail closed.
+if [ ! -f {sample}_1.fastq.gz ]; then
+    ln -s {input[0]} {sample}_1.fastq.gz 2>/dev/null || true
+    [ -f {sample}_1.fastq.gz ] || { echo "fastqc_pe: failed to stage {sample}_1.fastq.gz" >&2; exit 1; }
+fi
+if [ ! -f {sample}_2.fastq.gz ]; then
+    ln -s {input[1]} {sample}_2.fastq.gz 2>/dev/null || true
+    [ -f {sample}_2.fastq.gz ] || { echo "fastqc_pe: failed to stage {sample}_2.fastq.gz" >&2; exit 1; }
+fi
 fastqc \\
     --quiet \\
     --threads {threads} \\
@@ -67,8 +76,17 @@ output = [
 description = "TRIMGALORE: adapter trimming + per-base QC, paired-end (upstream TRIMGALORE, paired-end branch)"
 shell = """
 set -euo pipefail
-[ ! -f {sample}_1.fastq.gz ] && ln -s {input[0]} {sample}_1.fastq.gz
-[ ! -f {sample}_2.fastq.gz ] && ln -s {input[1]} {sample}_2.fastq.gz
+# fastqc_pe and trimgalore_pe run concurrently in the shared workdir and both
+# stage these symlinks on a fresh run; tolerate an EEXIST race only when the
+# link resolves, otherwise fail closed.
+if [ ! -f {sample}_1.fastq.gz ]; then
+    ln -s {input[0]} {sample}_1.fastq.gz 2>/dev/null || true
+    [ -f {sample}_1.fastq.gz ] || { echo "trimgalore_pe: failed to stage {sample}_1.fastq.gz" >&2; exit 1; }
+fi
+if [ ! -f {sample}_2.fastq.gz ]; then
+    ln -s {input[1]} {sample}_2.fastq.gz 2>/dev/null || true
+    [ -f {sample}_2.fastq.gz ] || { echo "trimgalore_pe: failed to stage {sample}_2.fastq.gz" >&2; exit 1; }
+fi
 trim_galore \\
     --fastqc \\
     --cores 8 \\

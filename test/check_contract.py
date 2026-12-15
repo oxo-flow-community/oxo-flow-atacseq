@@ -243,6 +243,41 @@ def main():
             check("[ -d multiqc_plots ] && mv" not in by_name[name]["shell"],
                   "%s: '&& mv' at end is not fail-safe under set -e" % name)
 
+    # Concurrency: fastqc/trimgalore (SE and PE) share workdir symlinks and
+    # run concurrently. Under set -e a losing ln -s (EEXIST) must not kill the
+    # rule; it may only be tolerated when the shared link now resolves.
+    staging = {
+        "fastqc": ["{sample}.fastq.gz"],
+        "trimgalore": ["{sample}.fastq.gz"],
+        "fastqc_pe": ["{sample}_1.fastq.gz", "{sample}_2.fastq.gz"],
+        "trimgalore_pe": ["{sample}_1.fastq.gz", "{sample}_2.fastq.gz"],
+    }
+    for rule in all_rules:
+        check(re.search(r"&&\s*ln -s\b", rule["shell"]) is None,
+              "%s: '&& ln -s' is fatal under set -e on an EEXIST race" %
+              rule["name"])
+        if re.search(r"ln -s(?!f)\b", rule["shell"]):
+            check("|| true" in rule["shell"] and "[ -f " in rule["shell"],
+                  "%s: non-forced ln -s must tolerate EEXIST with a "
+                  "resolved-link check" % rule["name"])
+    for name, links in staging.items():
+        rule = by_name.get(name)
+        if rule is None:
+            errors.append("staging rule missing: %s" % name)
+            continue
+        shell = rule["shell"]
+        check("&& ln -s" not in shell,
+              "%s: fatal EEXIST concurrency idiom present" % name)
+        check("|| true" in shell,
+              "%s: ln -s EEXIST race fallback missing" % name)
+        check(shell.count("ln -s ") >= len(links),
+              "%s: expected %d non-forced ln -s staging commands" %
+              (name, len(links)))
+        for link in links:
+            check("[ -f %s ] || {" % link in shell,
+                  "%s: missing fail-closed resolved check for %s" %
+                  (name, link))
+
     mito = by_name.get("genome_blacklist_regions")
     if mito:
         check("config.raw_blacklist" in (mito["when"] or ""),

@@ -158,9 +158,10 @@ page) covers the default single-end `aligner=bwa` path — 15 rules,
 (`validate`, `lint`, `dry-run`, CI), not part of the default live run;
 enable them with their config keys (for example
 `oxo-flow run main.oxoflow --arg skip_picard_metrics=false
---arg skip_igv=false`, or a per-run profile under `profiles/` such as
-`profiles/bench-slurm.toml` for cluster execution) and expect them to
-be exercised by that run rather than the default evidence.
+--arg skip_igv=false`, or a per-run profile staged by your deployment —
+the bench host keeps its cluster profile at `profiles/bench-slurm.toml`,
+which is not committed to this repository) and expect them to be
+exercised by that run rather than the default evidence.
 
 ## Source
 
@@ -211,7 +212,7 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | PICARD_MERGESAMFILES / BAM_MARKDUPLICATES_PICARD / BAM_BEDGRAPH_BIGWIG_BEDTOOLS_UCSC / BAM_PEAKS_CALL_QC_ANNOTATE_MACS2_HOMER / BED_CONSENSUS_QUANTIFY_QC_BEDTOOLS_FEATURECOUNTS_DESEQ2 (aliased `MERGED_REPLICATE_*`) | `merge_replicates` + the same downstream rules | picard 3.0.0, samtools 1.17, macs2 2.2.7.1, homer 4.11, bedtools 2.30.0, deepTools 3.5.1 | **ported** via oxo-flow `input_groups`: `merge_replicates` folds per-replicate BAMs by base id (`_REP\d+$` suffix) and writes the merged BAM to the canonical `{sample}.mLb.clN.sorted.bam` path; the regular chain then runs on merged AND per-replicate inputs (same commands as upstream). when `skip_merge_replicates = false` (default); see "Merged-replicate analysis" below for semantics and deviations |
 | INPUT_CHECK (samplesheet_check) | — | — | **not ported** — pipeline plumbing; oxo-flow provides native `[[sample_groups]]` declaration + `validate` |
 | DUMP_SOFTWARE_VERSIONS | — | — | **not ported** — pipeline plumbing; oxo-flow has native version/audit mechanisms |
-| PREPARE_GENOME: GFFREAD, GUNZIP, UNTAR | `ref::gffread` / `ref::gunzip_gtf` / `ref::gunzip_gene_bed` / `ref::gunzip_tss_bed` / `ref::untar_bwa_index` | gffread 0.12.1 / gzip (ubuntu:20.04) / tar | **ported** (when-gated): GFF3→GTF (upstream GFFREAD, `--keep-exon-attrs -F -T`, GTF written to `results/genome/index/ref.gtf`), `.gz` decompression (upstream GUNZIP semantics: `gzip -cd` — not `gunzip`, which preserves original group ownership), index tarball unpacking with upstream's single-top-dir `--strip-components` detection. Activated by `gtf_src` / `gff` / `gene_bed_src` / `tss_bed_src` / `bwa_index_src`; consumers resolve the produced files at shell level (`depends_on`, khmer-style) |
+| PREPARE_GENOME: GFFREAD, GUNZIP, UNTAR | `ref::gffread` / `ref::gunzip_gtf` / `ref::gunzip_gene_bed` / `ref::gunzip_tss_bed` / `ref::untar_bwa_index` | gffread 0.12.1 / gzip 1.13 (envs/core.yaml) / tar 1.34 | **ported** (when-gated): GFF3→GTF (upstream GFFREAD, `--keep-exon-attrs -F -T`, GTF written to `results/genome/index/ref.gtf`), `.gz` decompression (upstream GUNZIP semantics: `gzip -cd` — not `gunzip`, which preserves original group ownership), index tarball unpacking with upstream's single-top-dir `--strip-components` detection. Activated by `gtf_src` / `gff` / `gene_bed_src` / `tss_bed_src` / `bwa_index_src`; consumers resolve the produced files at shell level (`depends_on`, khmer-style) |
 | PREPARE_GENOME: KHMER_UNIQUEKMERS | `ref::khmer_uniquekmers` | khmer 3.0.0a3 | **ported** — genome-size auto-estimate at `params.read_length`, wired into MACS2_CALLPEAK exactly as upstream (`if (!params.macs_gsize)` → khmer → `--gsize`); activate with `macs_gsize = ""` (upstream semantics: empty value = estimate); when gate `config.macs_gsize == ''` |
 
 ### Known divergences

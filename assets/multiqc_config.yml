@@ -95,6 +95,11 @@ sp:
   preseq:
     fn: "*.lc_extrap.txt"
   deeptools/plotFingerprintOutRawCounts:
-    fn: "*plotFingerprint*"
+    # Raw-counts parser only. The upstream "*plotFingerprint*" glob also
+    # matched *.plotFingerprint.qcmetrics.txt, which MultiQC 1.13 then fed to
+    # the raw-counts parser (ValueError on the sample-name cell). Quality
+    # metrics are found by the default content-based
+    # deeptools/plotFingerprintOutQualityMetrics pattern.
+    fn: "*plotFingerprint.raw.txt"
   deeptools/plotProfile:
     fn: "*plotProfile*"

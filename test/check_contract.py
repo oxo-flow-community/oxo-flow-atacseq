@@ -8,8 +8,12 @@ Runs without network access or a TOML library (host python3.6 compatible):
   * metadata.json scope == the resolved workflow's rule names, rule_count
     matches, and the metadata schema fields/values are valid;
   * the default config leaves the gated branches off, and README/metadata
-    truthfully state the live-verified scope and branch gates.
+    truthfully state the live-verified scope and branch gates;
+  * the MultiQC 1.13 plotFingerprint search-pattern compatibility shim is
+    present (raw counts only; qcmetrics keeps the default content parser)
+    and the multiqc rule still fails closed on a missing report.
 """
+import fnmatch
 import json
 import os
 import re
@@ -47,6 +51,36 @@ def check(cond, msg):
 def read(path):
     with open(os.path.join(ROOT, path), "r", encoding="utf-8") as handle:
         return handle.read()
+
+
+def parse_sp_config(text):
+    """Parse the simple `sp: <module>: fn: <glob>` map without PyYAML."""
+    sp = {}
+    in_sp = False
+    current = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped == "sp:":
+            in_sp = True
+            continue
+        if not in_sp:
+            continue
+        if not line.startswith(" "):
+            if stripped and not stripped.startswith("#"):
+                break
+            continue
+        if not stripped or stripped.startswith("#"):
+            continue
+        key_m = re.match(r"^  ([^\s#][^:]*):\s*$", line)
+        if key_m:
+            current = key_m.group(1).strip()
+            sp[current] = {}
+            continue
+        if current:
+            fn_m = re.match(r'^    fn:\s*"([^"]*)"\s*$', line)
+            if fn_m:
+                sp[current]["fn"] = fn_m.group(1)
+    return sp
 
 
 def strip_comment(line):
@@ -217,10 +251,12 @@ def main():
         "frip_score": ["[ -s {output[0]} ]"],
         "ucsc_bedgraphtobigwig": ["[ -s {output[0]} ]"],
         "multiqc": [
-            "[ -s multiqc_report.html ]", "if [ -d multiqc_plots ]",
+            "[ -s multiqc_report.html ]", "[ -s multiqc_report.html ] ||",
+            "if [ -d multiqc_plots ]",
         ],
         "multiqc_pe": [
-            "[ -s multiqc_report.html ]", "if [ -d multiqc_plots ]",
+            "[ -s multiqc_report.html ]", "[ -s multiqc_report.html ] ||",
+            "if [ -d multiqc_plots ]",
         ],
         "genome_blacklist_regions": [
             "| complementBed", "TMP_BED=", "TMP_OUT=",
@@ -240,8 +276,13 @@ def main():
 
     for name in ("multiqc", "multiqc_pe"):
         if name in by_name:
-            check("[ -d multiqc_plots ] && mv" not in by_name[name]["shell"],
+            shell = by_name[name]["shell"]
+            check("[ -d multiqc_plots ] && mv" not in shell,
                   "%s: '&& mv' at end is not fail-safe under set -e" % name)
+            check("|| true" not in shell,
+                  "%s: strict mode must not mask a MultiQC failure" % name)
+            check("[ -s multiqc_report.html ] ||" in shell,
+                  "%s: missing fail-closed report validation" % name)
 
     # Concurrency: fastqc/trimgalore (SE and PE) share workdir symlinks and
     # run concurrently. Under set -e a losing ln -s (EEXIST) must not kill the
@@ -407,6 +448,30 @@ def main():
         check(phrase in description,
               "metadata description must state %r" % phrase)
 
+    # MultiQC 1.13 plotFingerprint compatibility shim: the raw-counts search
+    # pattern must match only *.raw.txt; qcmetrics stays with MultiQC's default
+    # content-based quality-metrics parser, and both plotFingerprint outputs
+    # remain produced by the rule.
+    mq_config = read("assets/multiqc_config.yml")
+    sp = parse_sp_config(mq_config)
+    raw_glob = sp.get("deeptools/plotFingerprintOutRawCounts", {}).get("fn", "")
+    check(raw_glob == "*plotFingerprint.raw.txt",
+          "assets/multiqc_config.yml: deeptools/plotFingerprintOutRawCounts "
+          "fn must be narrowed to *plotFingerprint.raw.txt (MultiQC 1.13 "
+          "crashes when qcmetrics is matched)")
+    check("deeptools/plotFingerprintOutQualityMetrics" not in sp,
+          "assets/multiqc_config.yml must not override "
+          "plotFingerprintOutQualityMetrics (keep the content-based default)")
+    check('fn: "*plotFingerprint*"' not in mq_config,
+          "assets/multiqc_config.yml still has the broad *plotFingerprint* glob")
+    check(fnmatch.fnmatch("S1.mLb.clN.plotFingerprint.raw.txt", raw_glob),
+          "plotFingerprint raw-counts glob does not match raw.txt files")
+    check(not fnmatch.fnmatch("S1.mLb.clN.plotFingerprint.qcmetrics.txt", raw_glob),
+          "plotFingerprint raw-counts glob still matches qcmetrics.txt")
+    check("plotFingerprint.raw.txt" in main_text and
+          "plotFingerprint.qcmetrics.txt" in main_text,
+          "plotfingerprint must keep declaring both raw and qcmetrics outputs")
+
     # Finding 4 + 5: README disclosures and branch/rule claims.
     readme = read("README.md")
     for name in names:
@@ -416,6 +481,7 @@ def main():
     for phrase in (
         "15 rules", "29 rule instances", "34 when-gated", "live-verified",
         "default path", "not part of the default live run",
+        "MultiQC 1.13", "plotFingerprint.raw.txt", "compatibility shim",
     ):
         check(phrase in readme, "README missing claim %r" % phrase)
     for key in GATES_OFF_BY_DEFAULT:

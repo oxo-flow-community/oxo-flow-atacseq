@@ -195,7 +195,7 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | BEDTOOLS_GENOMECOV | `bedtools_genomecov` / `pe::bedtools_genomecov_pe` | bedtools 2.30.0 | identical (`-bg -scale 1e6/reads -fs fragment_size`, sort); PE uses `-pc` instead of `-fs` (upstream) |
 | UCSC_BEDGRAPHTOBIGWIG | `ucsc_bedgraphtobigwig` | ucsc-bedgraphtobigwig 445 | identical |
 | BIGWIG_PLOT_DEEPTOOLS (COMPUTEMATRIX scale-regions + reference-point, PLOTPROFILE, PLOTHEATMAP) | `deeptools_plots` | deeptools 3.5.1 | identical args (regionBodyLength 1000, ±3000, `--missingDataAsZero --skipZeros --smartLabels`) |
-| MERGED_LIBRARY_DEEPTOOLS_PLOTFINGERPRINT | `plotfingerprint` / `pe::plotfingerprint_pe` | deeptools 3.5.1 | identical (`--extendReads fragment_size`); PE omits `--extendReads` (upstream) |
+| MERGED_LIBRARY_DEEPTOOLS_PLOTFINGERPRINT | `plotfingerprint` / `pe::plotfingerprint_pe` | deeptools 3.5.1 | identical (`--extendReads fragment_size`); PE omits `--extendReads` (upstream); MultiQC 1.13 parses both raw-counts and qcmetrics outputs (narrowed search pattern, see Known divergences) |
 | MULTIQC | `multiqc` / `pe::multiqc_pe` | multiqc 1.13 | upstream mechanism replicated: `multiqc_config.yml` staged in cwd, `multiqc -f .`; config `path_filters` adapted to this port's `results/` layout; PE adds the PE fastqc/trimgalore patterns |
 | BWA_INDEX | `ref::bwa_index` | bwa 0.7.17 | identical (`bwa index -p`); when `prepare_reference = true` (default false — port takes pre-built indexes) |
 | CUSTOM_GETCHROMSIZES / CUSTOM_GENOME_FASTA_INDEX (prepare_genome) | `ref::custom_getchromsizes` | samtools 1.17 (envs/picard-samtools.yaml pin) | `samtools faidx` + `cut -f 1,2` into `config.chrom_sizes`; when `prepare_reference = true` |
@@ -253,6 +253,23 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
   ported steps; preseq/featureCounts/ataqv/DESeq2 sections appear when
   their branches are enabled (the PE MultiQC adds the PE fastqc/trimgalore
   logs). Report comment points at the upstream pipeline.
+- **MultiQC 1.13 plotFingerprint search pattern (compatibility shim)**:
+  pinned MultiQC 1.13 parses deeptools outputs with content-based search
+  patterns by default; its `deeptools/plotFingerprintOutRawCounts` parser
+  expects the `#plotFingerprint --outRawCounts` header. The pre-existing
+  `sp` override `fn: "*plotFingerprint*"` also matched
+  `*.plotFingerprint.qcmetrics.txt`, so MultiQC 1.13 fed the qcmetrics file
+  to the raw-counts parser and crashed
+  (`ValueError: could not convert string to float: 'S2.mLb.clN'`), which
+  strict mode correctly surfaced. This port narrows that override to
+  `fn: "*plotFingerprint.raw.txt"`; the default content-based
+  `deeptools/plotFingerprintOutQualityMetrics` pattern still finds the
+  qcmetrics file. Real MultiQC 1.13 then exits 0 with both the Fingerprint
+  plot (raw counts) and Fingerprint quality metrics sections in the report.
+  No plotFingerprint outputs are excluded — `deeptools_plotfingerprint`
+  still runs and produces both declared files; only the raw-counts search
+  pattern is narrowed (verified on the host with MultiQC 1.13 and the live
+  deepTools 3.5.1 fixture result tree).
 - **`macs_gsize`**: upstream keys it off the read-length genome block and
   auto-estimates via khmer when the value is empty; the port exposes it
   as `config.macs_gsize` (default `2.7e9`, the upstream GRCh37/38 @ 50 bp

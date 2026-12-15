@@ -21,13 +21,16 @@ reads plus pre-built reference files; output lands in `results/` with
 per-step subdirectories and a combined MultiQC HTML report.
 
 The default plan is the upstream single-end `aligner=bwa` main path
-(15 rules, 29 rule instances for the fixture cohort). Upstream branches
+(15 rules, 29 rule instances for the fixture cohort). This default path
+is the scope of the fleet's live-verified run. Upstream branches
 that are off the main path — paired-end, alternative aligners
-(Bowtie2/Chromap/STAR), reference preparation, mitochondrial filtering,
-consensus peaks / DESeq2, preseq, Picard metrics, ataqv, IGV, R QC
-plots — are ported as **when-gated branches** (see
-[Gated branches](#gated-branches)); each activates only when its config
-key is set, so the default plan is unchanged.
+(Bowtie2/Chromap/STAR), prepare_genome convenience rules, reference
+preparation, mitochondrial filtering, consensus peaks / DESeq2, preseq,
+Picard metrics, ataqv, IGV, R QC plots — are ported as **when-gated
+branches** (see [Gated branches](#gated-branches)); each activates only
+when its config key is set, so the default plan is unchanged. The
+gated branches are not exercised by the default live test; they are
+covered offline by `validate`, `lint`, `dry-run` and CI.
 
 ## Installation
 
@@ -139,12 +142,25 @@ Nothing from a gated branch runs unless its key is set, and a
 | `skip_igv = false` | `qce::igv` (1) | IGV |
 | `multiqc_custom_peaks = true` | `qce::multiqc_custom_peaks` (1) | MULTIQC_CUSTOM_PEAKS |
 | `skip_consensus_peaks = false` | `cons::macs2_consensus`, `cons::homer_annotatepeaks_consensus`, `cons::subread_featurecounts`, `cons::deseq2_qc` (4, needs ≥ 2 samples) | MACS2_CONSENSUS_PEAKS, HOMER_ANNOTATEPEAKS, SUBREAD_FEATURECOUNTS, DESEQ2_QC |
+| `gtf_src` / `gff` (with `gtf` empty) / `gene_bed_src` / `tss_bed_src` / `bwa_index_src` | `ref::gunzip_gtf` / `ref::gffread` / `ref::gunzip_gene_bed` / `ref::gunzip_tss_bed` / `ref::untar_bwa_index` (5) | GUNZIP_GTF, GFFREAD, GUNZIP_GENE_BED, GUNZIP_TSS_BED, UNTAR_BWA_INDEX (prepare_genome) |
 | `skip_peak_annotation = true` | turns the default HOMER annotation rules off | `params.skip_peak_annotation` |
 
 Where an upstream branch runs by default (`--save_reference`, ataqv,
 Picard metrics, IGV, consensus/DESeq2, R QC plots), this port ships it
 **off** so the default plan stays the minimal main path; enabling it is
 one config flag. See [Known divergences](#known-divergences).
+
+**Live-tested scope**: the fleet's live evidence (the badge on this
+page) covers the default single-end `aligner=bwa` path — 15 rules,
+29 rule instances on the fixture cohort. The 34 when-gated rule names
+(the branches in the table above plus `merge_replicates` for the
+`_REP\d+` merged-replicate analysis) are ported and validated offline
+(`validate`, `lint`, `dry-run`, CI), not part of the default live run;
+enable them with their config keys (for example
+`oxo-flow run main.oxoflow --arg skip_picard_metrics=false
+--arg skip_igv=false`, or a per-run profile under `profiles/` such as
+`profiles/bench-slurm.toml` for cluster execution) and expect them to
+be exercised by that run rather than the default evidence.
 
 ## Source
 
@@ -164,7 +180,7 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | FASTQC | `fastqc` / `pe::fastqc_pe` | fastqc 0.11.9 | identical command (`--quiet --threads`); PE variant in the paired branch |
 | TRIMGALORE | `trimgalore` / `pe::trimgalore_pe` | trim-galore 0.6.7 | identical command (`--fastqc --cores 8 --gzip`); PE variant uses `--paired` + `_val_1/2` outputs |
 | FASTQ_FASTQC_UMITOOLS_TRIMGALORE (UMITOOLS_EXTRACT) | — | — | **not ported** — dead code at 2.1.2: the workflow hardcodes `with_umi=false`, the branch can never fire |
-| BWA_MEM | `bwa_mem` / `pe::bwa_mem_pe` | bwa 0.7.17, samtools 1.17 | identical (`-M -R '@RG...'`, secondary-alignment filter `-F 0x0100`), mulled container; PE variant merges read groups |
+| BWA_MEM | `bwa_mem` / `pe::bwa_mem_pe` | bwa 0.7.17, samtools 1.17 | identical (`-M -R '@RG...'`, secondary-alignment filter `-F 0x0100`), `envs/bwa-samtools.yaml`; PE variant merges read groups |
 | BOWTIE2_ALIGN | `alt::bowtie2_align` | bowtie2 2.5.1, samtools 1.17 | identical (end-to-end, `--very-sensitive`, `-k 4`, SAM→BAM filter); when `aligner = "bowtie2"` |
 | CHROMAP_CHROMAP | `alt::chromap_align` | chromap 0.2.5, samtools 1.17 | identical (`-l 2000 --Tn5-shift --low-mem`); when `aligner = "chromap"` |
 | STAR_ALIGN | `alt::star_align` | star 2.6.1d | identical (EndToEnd, `--alignIntronMax 1`, unsorted BAM); when `aligner = "star"` |
@@ -186,12 +202,12 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | PRESEQ_LCEXTRAP | `qce::preseq_lcextrap` | preseq 3.1.2 | identical (`-verbose -bam -seed 1`; `-pe` when paired); when `skip_preseq = false` |
 | PICARD_COLLECTMULTIPLEMETRICS | `qce::picard_collectmultiplemetrics` | picard 3.0.0 | identical (5 metrics + PDFs into `picard_metrics/{,pdf}/`); when `skip_picard_metrics = false` |
 | GET_AUTOSOMES + ATAQV_ATAQV + ATAQV_MKARV | `qce::get_autosomes`, `qce::ataqv`, `qce::mkarv` | python 3.8.3, ataqv 1.3.1 | identical commands (`--ignore-read-groups`, mitochondrial-reference-name when `mito_name`; mkarv HTML index); when `skip_ataqv = false` |
-| PLOT_MACS2_QC / PLOT_HOMER_ANNOTATEPEAKS | `qce::plot_macs2_qc` / `qce::plot_homer_annotatepeaks` | mulled R image | scripts copied verbatim from upstream `bin/`; when `skip_peak_qc = false` |
+| PLOT_MACS2_QC / PLOT_HOMER_ANNOTATEPEAKS | `qce::plot_macs2_qc` / `qce::plot_homer_annotatepeaks` | `envs/r-macs2-qc.yaml` | scripts copied verbatim from upstream `bin/`; when `skip_peak_qc = false` |
 | MULTIQC_CUSTOM_PEAKS | `qce::multiqc_custom_peaks` | multiqc headers | identical count/FRiP TSVs (`assets/multiqc/` headers copied verbatim); when `multiqc_custom_peaks = true` (port-only switch; upstream always emits) |
 | IGV | `qce::igv` | python 3.8.3 | `igv_files_to_session.py` copied verbatim, `--path_prefix '../../'`; when `skip_igv = false`; per-library tracks only (no merged-replicate sets, see below) |
-| MACS2_CONSENSUS_PEAKS | `cons::macs2_consensus` | mulled (macs2 + bedtools + R) | `sort + mergeBed -c 2,3,4,5,6,7,8,9 -o collapse...` → `macs2_merged_expand.py --min_replicates` → BED/SAF/UpSet plot (bin scripts verbatim); when `skip_consensus_peaks = false`, needs ≥ 2 samples |
+| MACS2_CONSENSUS_PEAKS | `cons::macs2_consensus` | `envs/macs2-consensus.yaml` | `sort + mergeBed -c 2,3,4,5,6,7,8,9 -o collapse...` → `macs2_merged_expand.py --min_replicates` → BED/SAF/UpSet plot (bin scripts verbatim); when `skip_consensus_peaks = false`, needs ≥ 2 samples |
 | SUBREAD_FEATURECOUNTS | `cons::subread_featurecounts` | subread 2.0.1 | identical (`-F SAF -O --fracOverlap 0.2 -s 0`, `-p` when paired); when `skip_consensus_peaks = false` |
-| DESEQ2_QC | `cons::deseq2_qc` | mulled (R + DESeq2) | `deseq2_qc.r` verbatim (`--id_col 1 --count_col 7`, `--vst TRUE` when `deseq2_vst`); when `skip_consensus_peaks = false` and `skip_deseq2_qc = false` |
+| DESEQ2_QC | `cons::deseq2_qc` | `envs/deseq2.yaml` | `deseq2_qc.r` verbatim (`--id_col 1 --count_col 7`, `--vst TRUE` when `deseq2_vst`); when `skip_consensus_peaks = false` and `skip_deseq2_qc = false` |
 | PICARD_MERGESAMFILES / BAM_MARKDUPLICATES_PICARD / BAM_BEDGRAPH_BIGWIG_BEDTOOLS_UCSC / BAM_PEAKS_CALL_QC_ANNOTATE_MACS2_HOMER / BED_CONSENSUS_QUANTIFY_QC_BEDTOOLS_FEATURECOUNTS_DESEQ2 (aliased `MERGED_REPLICATE_*`) | `merge_replicates` + the same downstream rules | picard 3.0.0, samtools 1.17, macs2 2.2.7.1, homer 4.11, bedtools 2.30.0, deepTools 3.5.1 | **ported** via oxo-flow `input_groups`: `merge_replicates` folds per-replicate BAMs by base id (`_REP\d+$` suffix) and writes the merged BAM to the canonical `{sample}.mLb.clN.sorted.bam` path; the regular chain then runs on merged AND per-replicate inputs (same commands as upstream). when `skip_merge_replicates = false` (default); see "Merged-replicate analysis" below for semantics and deviations |
 | INPUT_CHECK (samplesheet_check) | — | — | **not ported** — pipeline plumbing; oxo-flow provides native `[[sample_groups]]` declaration + `validate` |
 | DUMP_SOFTWARE_VERSIONS | — | — | **not ported** — pipeline plumbing; oxo-flow has native version/audit mechanisms |
@@ -206,7 +222,8 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
   `skip_ataqv`/`skip_picard_metrics`/`skip_igv`/`skip_consensus_peaks`/
   `skip_peak_qc` (default `true` = off) so the default plan stays the
   minimal main path. `skip_preseq = true` matches the upstream default
-  (preseq is off there too). Enabling a branch is a single config flag.
+  (preseq is off there too). Enabling a branch is a single config flag;
+  the fleet's live-verified run covers only this 15-rule default path.
 - **Reference inputs**: upstream builds/derives the reference from
   `--genome` (iGenomes) at runtime; this port consumes pre-built files
   (`reference`, `bwa_index` prefix, `gtf`, `gene_bed`, `tss_bed`,
@@ -257,12 +274,11 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 - **`size_factors/` stays in the workdir**: upstream DESeq2_QC publishes
   the `size_factors` directory; the port leaves it in the rule workdir
   (not declared as an output) — documented, not lost.
-- **Legacy image pin**: `qce::multiqc_custom_peaks`
-  (`modules/qc_extra.oxoflow`) still pins the retired
-  `quay.io/nf-core/ubuntu:20.04` image (upstream's shell-only rule used a
-  plain ubuntu container). It is kept as-is for byte-identical default
-  behavior; the rule is gated off by default (`multiqc_custom_peaks =
-  false`).
+- **Shared utility env**: `qce::multiqc_custom_peaks`
+  (`modules/qc_extra.oxoflow`) runs in `envs/core.yaml` (coreutils, gawk,
+  grep, gzip, sed, tar — the utility env replacing upstream's shell-only
+  ubuntu:20.04 container); the rule is gated off by default
+  (`multiqc_custom_peaks = false`).
 - **Dry-run prints benign `input ✗` lines on the default plan**:
   `{sample}.mLb.clN.sorted.bam` is declared as an output of both
   `bamtools_filter` (per-sample chain, runs) and `merge_replicates`
@@ -365,7 +381,11 @@ bash test/run.sh
 Runs `oxo-flow validate` + `lint` + `dry-run` (sample selection comes
 from the workflow's `[[sample_groups]]` declaration) against the fixture
 data; a debug pass additionally asserts that no literal `{wildcards}` leak
-into expanded commands. See `test/run.sh` for details.
+into expanded commands. `test/check_contract.py` adds offline checks for
+strict-mode coverage and pipeline/output guards (including
+`mito::genome_blacklist_regions`), metadata schema + `scope`/`rule_count`
+consistency with the resolved workflow, the off-by-default branch gates
+and the README/docs claims. See `test/run.sh` for details.
 
 ## License
 

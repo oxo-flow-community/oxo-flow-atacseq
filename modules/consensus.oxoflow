@@ -28,6 +28,7 @@ output = [
 ]
 description = "MACS2_CONSENSUS: merge peaks across samples, expand to a boolean matrix, emit consensus BED + SAF + UpSet plot (upstream MACS2_CONSENSUS; scripts/macs2_merged_expand.py + scripts/plot_peak_intersect.r copied verbatim from nf-core/atacseq bin/)"
 shell = """
+set -euo pipefail
 PEAK_FILES=$(ls {config.out_dir}/bwa/merged_library/macs2/broad_peak/*.mLb.clN_peaks.broadPeak | sort)
 SAMPLES=$(echo "$PEAK_FILES" | sed 's|.*/||; s/_peaks\\.broadPeak$//' | paste -sd, -)
 
@@ -72,6 +73,7 @@ input = [
 output = ["{config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus/consensus_peaks.mLb.clN_peaks.annotatePeaks.txt"]
 description = "HOMER_ANNOTATEPEAKS: annotate consensus peaks (upstream HOMER_ANNOTATEPEAKS on the consensus BED)"
 shell = """
+set -euo pipefail
 annotatePeaks.pl \\
     {input[0]} \\
     {config.reference} \\
@@ -101,6 +103,7 @@ output = [
 ]
 description = "SUBREAD_FEATURECOUNTS: quantify reads over consensus SAF (-F SAF -O --fracOverlap 0.2, -p when paired, unstranded; upstream SUBREAD_FEATURECOUNTS)"
 shell = """
+set -euo pipefail
 PAIRED=""
 [ "{config.paired}" = "true" ] && PAIRED="-p"
 
@@ -146,6 +149,7 @@ output = [
 ]
 description = "DESEQ2_QC: DESeq2 PCA + clustering QC on the featureCounts matrix (upstream DESEQ2_QC; scripts/deseq2_qc.r copied verbatim; requires >= 2 samples; the size_factors/ directory stays in the workdir — not published)"
 shell = """
+set -euo pipefail
 VST=""
 [ "{config.deseq2_vst}" = "true" ] && VST="--vst TRUE"
 

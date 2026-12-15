@@ -27,6 +27,7 @@ output = [
 ]
 description = "BWA_INDEX: build the BWA index for config.reference at config.bwa_index (upstream BWA_INDEX)"
 shell = """
+set -euo pipefail
 mkdir -p $(dirname {config.bwa_index})
 bwa \\
     index \\
@@ -55,6 +56,7 @@ output = [
 ]
 description = "CUSTOM_GETCHROMSIZES: samtools faidx + chrom sizes from config.reference (upstream CUSTOM_GETCHROMSIZES; point config.chrom_sizes at the generated file)"
 shell = """
+set -euo pipefail
 samtools faidx {config.reference}
 mkdir -p $(dirname {config.chrom_sizes})
 cut -f 1,2 {config.reference}.fai > {config.chrom_sizes}
@@ -79,6 +81,7 @@ input = ["{config.reference}"]
 output = ["{config.out_dir}/genome/kmers.txt"]
 description = "KHMER_UNIQUEKMERS: estimate genome size with khmer unique-kmers.py at config.read_length (upstream KHMER_UNIQUEKMERS; activated by config.macs_gsize = \"\")"
 shell = """
+set -euo pipefail
 mkdir -p $(dirname {config.out_dir}/genome/kmers.txt)
 unique-kmers.py \\
     -k {config.read_length} \\
@@ -108,6 +111,7 @@ input = ["{config.gtf_src}"]
 output = ["{config.gtf}"]
 description = "GUNZIP_GTF: decompress config.gtf_src to config.gtf (upstream GUNZIP_GTF; activated when config.gtf_src is non-empty)"
 shell = """
+set -euo pipefail
 mkdir -p $(dirname {config.gtf})
 gzip -cd {config.gtf_src} > {config.gtf}
 """
@@ -132,6 +136,7 @@ input = ["{config.gff}"]
 output = ["{config.out_dir}/genome/index/ref.gtf"]
 description = "GFFREAD: convert GFF3 annotation to GTF (upstream GFFREAD; gffread 0.12.1, activated by config.gff non-empty and config.gtf empty)"
 shell = """
+set -euo pipefail
 mkdir -p {config.out_dir}/genome/index
 gffread {config.gff} --keep-exon-attrs -F -T -o {config.out_dir}/genome/index/ref.gtf
 """
@@ -158,8 +163,11 @@ input = ["{config.bwa_index_src}"]
 output = ["{config.out_dir}/genome/index/bwa"]
 description = "UNTAR_BWA_INDEX: unpack a BWA index tarball (upstream UNTAR_BWA_INDEX; activated when config.bwa_index_src is non-empty)"
 shell = """
+set -euo pipefail
 mkdir -p {config.out_dir}/genome/index/bwa
-if [[ $(tar -taf {config.bwa_index_src} | grep -o -P "^.*?/" | uniq | wc -l) -eq 1 ]]; then
+TAR_LIST=$(tar -taf {config.bwa_index_src})
+TOP_LEVEL=$(printf '%s\\n' "$TAR_LIST" | grep -o -P "^.*?/" | uniq | wc -l || true)
+if [ "$TOP_LEVEL" -eq 1 ]; then
     tar -C {config.out_dir}/genome/index/bwa --strip-components 1 -xavf {config.bwa_index_src}
 else
     tar -C {config.out_dir}/genome/index/bwa -xavf {config.bwa_index_src}
@@ -182,6 +190,7 @@ input = ["{config.gene_bed_src}"]
 output = ["{config.gene_bed}"]
 description = "GUNZIP_GENE_BED: decompress config.gene_bed_src to config.gene_bed (upstream GUNZIP_GENE_BED; activated when config.gene_bed_src is non-empty)"
 shell = """
+set -euo pipefail
 mkdir -p $(dirname {config.gene_bed})
 gzip -cd {config.gene_bed_src} > {config.gene_bed}
 """
@@ -202,6 +211,7 @@ input = ["{config.tss_bed_src}"]
 output = ["{config.tss_bed}"]
 description = "GUNZIP_TSS_BED: decompress config.tss_bed_src to config.tss_bed (upstream GUNZIP_TSS_BED; activated when config.tss_bed_src is non-empty)"
 shell = """
+set -euo pipefail
 mkdir -p $(dirname {config.tss_bed})
 gzip -cd {config.tss_bed_src} > {config.tss_bed}
 """

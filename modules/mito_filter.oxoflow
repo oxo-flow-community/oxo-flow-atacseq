@@ -20,17 +20,26 @@ input = ["{config.chrom_sizes}"]
 output = ["{config.out_dir}/genome/genome.fa.include_regions.bed"]
 description = "GENOME_BLACKLIST_REGIONS: complement of the ENCODE blacklist + optional chrM removal into the include-regions BED (upstream GENOME_BLACKLIST_REGIONS; bedtools 2.30.0)"
 shell = """
+set -euo pipefail
+# Rule is single-instance (no sample wildcard), so fixed scratch names in the
+# workdir are safe; the trap removes them on failure and mv publishes atomically.
+TMP_BED=include_regions.tmp.bed
+TMP_OUT=include_regions.filtered.tmp.bed
+trap 'rm -f "$TMP_BED" "$TMP_OUT"' EXIT
 if [ -n "{config.raw_blacklist}" ]; then
     sortBed -i {config.raw_blacklist} -g {config.chrom_sizes} \\
         | complementBed -i stdin -g {config.chrom_sizes} \\
-        > include_regions.tmp.bed
+        > "$TMP_BED"
 else
-    awk '{print $1, 0, $2}' OFS='\\t' {config.chrom_sizes} > include_regions.tmp.bed
+    awk '{print $1, 0, $2}' OFS='\\t' {config.chrom_sizes} > "$TMP_BED"
 fi
+[ -s "$TMP_BED" ] || { echo "genome_blacklist_regions: empty include-regions BED" >&2; exit 1; }
 if [ -n "{config.mito_name}" ] && [ "{config.keep_mito}" != "true" ]; then
-    awk -v m="{config.mito_name}" '$1 !~ m {print $0}' include_regions.tmp.bed > {output[0]}
+    awk -v m="{config.mito_name}" '$1 !~ m {print $0}' "$TMP_BED" > "$TMP_OUT"
+    [ -s "$TMP_OUT" ] || { echo "genome_blacklist_regions: empty include-regions BED after mito filter" >&2; exit 1; }
+    mv "$TMP_OUT" {output[0]}
 else
-    mv include_regions.tmp.bed {output[0]}
+    mv "$TMP_BED" {output[0]}
 fi
 """
 when = "config.raw_blacklist != '' || config.mito_name != ''"

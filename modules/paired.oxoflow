@@ -27,6 +27,7 @@ output = [
 ]
 description = "FASTQC: raw read QC on R1 and R2 (upstream FASTQC, paired-end)"
 shell = """
+set -euo pipefail
 [ ! -f {sample}_1.fastq.gz ] && ln -s {input[0]} {sample}_1.fastq.gz
 [ ! -f {sample}_2.fastq.gz ] && ln -s {input[1]} {sample}_2.fastq.gz
 fastqc \\
@@ -65,6 +66,7 @@ output = [
 ]
 description = "TRIMGALORE: adapter trimming + per-base QC, paired-end (upstream TRIMGALORE, paired-end branch)"
 shell = """
+set -euo pipefail
 [ ! -f {sample}_1.fastq.gz ] && ln -s {input[0]} {sample}_1.fastq.gz
 [ ! -f {sample}_2.fastq.gz ] && ln -s {input[1]} {sample}_2.fastq.gz
 trim_galore \\
@@ -103,6 +105,7 @@ input = [
 output = ["{config.out_dir}/bwa/library/{sample}.Lb.bam"]
 description = "BWA_MEM: align R1/R2 with BWA-MEM and filter secondary alignments (upstream BWA_MEM, paired-end)"
 shell = """
+set -euo pipefail
 SM=$(echo {sample} | sed 's/_T[0-9]*$//')
 bwa mem \\
     -M \\
@@ -112,6 +115,7 @@ bwa mem \\
     {input[0]} \\
     {input[1]} \\
     | samtools view -bh -F 0x0100 -O BAM -o {config.out_dir}/bwa/library/{sample}.Lb.bam -
+[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ] || { echo "bwa_mem_pe: empty BAM for {sample}" >&2; exit 1; }
 """
 when = "config.paired && config.aligner == 'bwa'"
 
@@ -132,6 +136,7 @@ input = [
 output = ["{config.out_dir}/bwa/merged_library/{sample}.mLb.flT.sorted.bam"]
 description = "BAMTOOLS_FILTER: filter with BAMTools, paired-end branch (upstream BAMTOOLS_FILTER; the PE post-filter steps — SAMTOOLS_SORT -n, BAM_REMOVE_ORPHANS, BAM_SORT_STATS_SAMTOOLS — run in pe_name_sort_remove_orphans)"
 shell = """
+set -euo pipefail
 BLACKLIST=""
 if [ -n "{config.mito_name}" ] || [ -n "{config.raw_blacklist}" ]; then
     BLACKLIST="-L {config.out_dir}/genome/genome.fa.include_regions.bed"
@@ -149,6 +154,7 @@ samtools view \\
     | bamtools filter \\
         -out {config.out_dir}/bwa/merged_library/{sample}.mLb.flT.sorted.bam \\
         -script assets/bamtools_filter_pe.json
+[ -s {config.out_dir}/bwa/merged_library/{sample}.mLb.flT.sorted.bam ] || { echo "bamtools_filter_pe: empty filtered BAM for {sample}" >&2; exit 1; }
 """
 when = "config.paired"
 
@@ -171,6 +177,7 @@ output = [
 ]
 description = "BAM_FILTER_BAMTOOLS (paired-end tail): name sort + BAM_REMOVE_ORPHANS (bampe_rm_orphan.py --only_fr_pairs) + coordinate sort, index, stats (upstream SAMTOOLS_SORT -n, BAM_REMOVE_ORPHANS, BAM_SORT_STATS_SAMTOOLS folded; pysam 0.19.0 + samtools 1.15.1 mulled env)"
 shell = """
+set -euo pipefail
 samtools sort \\
     -n \\
     -@ {threads} \\
@@ -249,6 +256,7 @@ SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/genomecov_pe.{sample}.XXXXXX")
 trap 'rm -rf "$SCRATCH"' EXIT
 
 SCALE_FACTOR=$(grep '[0-9] mapped (' $(printf '%s\\n' {input} | tail -1) | awk '{print 1000000/$1}')
+[ -n "$SCALE_FACTOR" ] || { echo "bedtools_genomecov_pe: empty scale factor for {sample}" >&2; exit 1; }
 echo $SCALE_FACTOR > {config.out_dir}/bwa/merged_library/bigwig/scale/{sample}.mLb.clN.scale_factor.txt
 
 bedtools \\
@@ -258,8 +266,10 @@ bedtools \\
     -scale $SCALE_FACTOR \\
     -pc \\
 > "$SCRATCH/tmp.bg"
+[ -s "$SCRATCH/tmp.bg" ] || { echo "bedtools_genomecov_pe: empty coverage for {sample}" >&2; exit 1; }
 
 bedtools sort -i "$SCRATCH/tmp.bg" > {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph
+[ -s {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph ] || { echo "bedtools_genomecov_pe: empty bedGraph for {sample}" >&2; exit 1; }
 """
 when = "config.paired"
 
@@ -290,6 +300,7 @@ output = [
 ]
 description = "MERGED_LIBRARY_DEEPTOOLS_PLOTFINGERPRINT: read coverage fingerprint, paired-end (no --extendReads; upstream DEEPTOOLS_PLOTFINGERPRINT)"
 shell = """
+set -euo pipefail
 plotFingerprint \\
     --skipZeros \\
     --numberOfSamples {config.fingerprint_bins} \\
@@ -360,10 +371,12 @@ output = [
 ]
 description = "MULTIQC: aggregate QC report, paired-end run (upstream MULTIQC local module)"
 shell = """
+set -euo pipefail
 ln -sf assets/multiqc_config.yml multiqc_config.yml
 multiqc \\
     -f \\
     .
+[ -s multiqc_report.html ] || { echo "multiqc_pe: report not produced" >&2; exit 1; }
 
 mkdir -p {config.out_dir}/multiqc
 # re-run safe: the engine re-runs this rule in place on config invalidation,
@@ -371,7 +384,7 @@ mkdir -p {config.out_dir}/multiqc
 rm -rf {config.out_dir}/multiqc/multiqc_data {config.out_dir}/multiqc/multiqc_plots
 mv multiqc_report.html {config.out_dir}/multiqc/
 mv multiqc_data {config.out_dir}/multiqc/
-[ -d multiqc_plots ] && mv multiqc_plots {config.out_dir}/multiqc/
+if [ -d multiqc_plots ]; then mv multiqc_plots {config.out_dir}/multiqc/; fi
 """
 when = "config.paired && !config.skip_multiqc"
 

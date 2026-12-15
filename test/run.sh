@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OXO=${OXO:-oxo-flow}
+PYTHON=${PYTHON:-python3}
 
 # The suite asserts `[run:` plan states, but oxo-flow's freshness gate skips a
 # rule only when its COMPLETE output set exists on disk (partial leftovers are
@@ -13,6 +14,11 @@ OXO=${OXO:-oxo-flow}
 # up-to-date]` on re-runs and breaks the assertions. CI clones are clean; local
 # and shared-server re-runs are not — start every suite from a clean slate.
 rm -rf results .oxo-flow logs
+
+echo "==> static contract checks (offline)"
+# Strict-mode coverage, pipeline/output guards, mito_filter pipeline,
+# metadata scope/rule_count + schema, branch gate defaults and README claims.
+"$PYTHON" test/check_contract.py
 
 echo "==> validate"
 "$OXO" validate main.oxoflow
@@ -26,6 +32,20 @@ echo "==> dry-run with default config"
 # selection comes from the workflow's [[sample_groups]] declaration.
 "$OXO" dry-run main.oxoflow > /tmp/oxo-dryrun-$$.txt 2>&1
 grep -Eq "would execute|To execute:" /tmp/oxo-dryrun-$$.txt
+# Default plan: 15 rules / 29 instances (README), no gated branch runs.
+grep -Eq 'would run: 29([^0-9]|$)' /tmp/oxo-dryrun-$$.txt
+for gated in 'ref::khmer_uniquekmers' 'mito::genome_blacklist_regions' \
+             'cons::macs2_consensus' 'qce::igv' 'qce::preseq_lcextrap' \
+             'alt::bowtie2_align' 'pe::fastqc_pe'; do
+    if grep -Eq "$gated.*\[run:" /tmp/oxo-dryrun-$$.txt; then
+        echo "gated branch unexpectedly in default plan: $gated"
+        exit 1
+    fi
+done
+grep -Eq 'ref::khmer_uniquekmers  \[skip: when condition false\]' /tmp/oxo-dryrun-$$.txt
+grep -Eq 'mito::genome_blacklist_regions  \[skip: when condition false\]' /tmp/oxo-dryrun-$$.txt
+grep -Eq 'cons::macs2_consensus  \[skip: when condition false\]' /tmp/oxo-dryrun-$$.txt
+grep -Eq 'qce::igv  \[skip: when condition false\]' /tmp/oxo-dryrun-$$.txt
 
 echo "==> dry-run with replicate samples instantiates the merged-replicate chain"
 # sample_groups replacement + merged_samples config (see README
@@ -120,6 +140,16 @@ grep -Eq 'gunzip_gene_bed  \[run:' /tmp/oxo-dryrun-refbedgunzip-$$.txt
 grep -Eq 'gunzip_tss_bed  \[run:' /tmp/oxo-dryrun-refbedgunzip-$$.txt
 grep -Eq 'deeptools_plots_S1  \[run:' /tmp/oxo-dryrun-refbedgunzip-$$.txt
 rm -f .refbedgunzip-test-tmp.oxoflow
+
+echo "==> dry-run with raw_blacklist set activates the mito_filter branch"
+# GENOME_BLACKLIST_REGIONS (modules/mito_filter.oxoflow): any raw_blacklist or
+# mito_name value schedules the include-regions rule that feeds bamtools_filter.
+sed 's|^raw_blacklist = ""|raw_blacklist = "test/fixtures/genome/gene.bed"|' main.oxoflow > .mito-test-tmp.oxoflow
+grep -q '^raw_blacklist = "test/fixtures/genome/gene.bed"' .mito-test-tmp.oxoflow
+"$OXO" dry-run .mito-test-tmp.oxoflow > /tmp/oxo-dryrun-mito-$$.txt 2>&1
+grep -Eq 'genome_blacklist_regions  \[run:' /tmp/oxo-dryrun-mito-$$.txt
+grep -Eq 'bamtools_filter_cohort_S1  \[run:' /tmp/oxo-dryrun-mito-$$.txt
+rm -f .mito-test-tmp.oxoflow
 
 echo "==> dry-run with a .tar.gz BWA index source activates the untar branch"
 # Upstream UNTAR_BWA_INDEX (prepare_genome.nf): when params.bwa_index ends with

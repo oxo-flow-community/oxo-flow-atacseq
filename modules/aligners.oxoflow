@@ -28,6 +28,7 @@ output = [
 ]
 description = "BOWTIE2_ALIGN: align with Bowtie 2 (upstream BOWTIE2_ALIGN; config.bowtie2_index = index prefix, .rev.1.bt2 etc. beside it)"
 shell = """
+set -euo pipefail
 SM=$(echo {sample} | sed 's/_T[0-9]*$//')
 bowtie2 \\
     -x {config.bowtie2_index} \\
@@ -42,6 +43,7 @@ bowtie2 \\
     | samtools view \\
         -bh \\
         -o {config.out_dir}/bwa/library/{sample}.Lb.bam -
+[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ] || { echo "bowtie2_align: empty BAM for {sample}" >&2; exit 1; }
 """
 when = "!config.paired && config.aligner == 'bowtie2'"
 
@@ -67,6 +69,7 @@ description = "CHROMAP_CHROMAP: align with Chromap (upstream CHROMAP_CHROMAP; co
 # overwrite the reference FASTA with the index (live-verified data-loss
 # hazard), so the rule refuses that configuration.
 shell = """
+set -euo pipefail
 if [ "{config.chromap_index}" = "{config.reference}" ]; then
     echo "error: chromap_index must differ from reference (chromap -i overwrites -o)" >&2
     exit 1
@@ -89,6 +92,7 @@ samtools view \\
     -@ {threads} \\
     -o {config.out_dir}/bwa/library/{sample}.Lb.bam \\
     {sample}.sam
+[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ] || { echo "chromap_align: empty BAM for {sample}" >&2; exit 1; }
 """
 when = "!config.paired && config.aligner == 'chromap'"
 
@@ -115,6 +119,7 @@ output = [
 ]
 description = "STAR_ALIGN: align with STAR (upstream STAR_ALIGN local module; config.star_index = genome dir built by STAR_GENOMEGENERATE; output renamed to <sample>.Lb.bam to feed the shared chain — upstream file is <sample>.Lb.Aligned.out.bam)"
 shell = """
+set -euo pipefail
 STAR \\
     --genomeDir {config.star_index} \\
     --readFilesIn {input[0]} \\
@@ -132,6 +137,7 @@ STAR \\
 mkdir -p {config.out_dir}/bwa/library/log
 mv {sample}.Aligned.out.bam {config.out_dir}/bwa/library/{sample}.Lb.bam
 mv {sample}.Log.final.out {sample}.Log.out {sample}.Log.progress.out {config.out_dir}/bwa/library/log/
+[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ] || { echo "star_align: empty BAM for {sample}" >&2; exit 1; }
 """
 when = "!config.paired && config.aligner == 'star'"
 

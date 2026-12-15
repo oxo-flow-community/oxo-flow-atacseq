@@ -22,6 +22,7 @@ input = ["{config.out_dir}/bwa/merged_library/{sample}.mLb.mkD.sorted.bam"]
 output = ["{config.out_dir}/bwa/merged_library/preseq/{sample}.mLb.mkD.lc_extrap.txt"]
 description = "PRESEQ_LCEXTRAP: complexity extrapolation (upstream PRESEQ_LCEXTRAP; -pe when paired)"
 shell = """
+set -euo pipefail
 PE=""
 [ "{config.paired}" = "true" ] && PE="-pe"
 preseq \\
@@ -61,6 +62,7 @@ output = [
 ]
 description = "PICARD_COLLECTMULTIPLEMETRICS: alignment/insert-size/quality metrics + PDFs on the filtered BAM (upstream MERGED_LIBRARY_PICARD_COLLECTMULTIPLEMETRICS; picard 3.0.0; SE only — the PE variant over the flT bam is not ported)"
 shell = """
+set -euo pipefail
 XMX=$(( {config.picard_xmx_gb} * 1024 ))
 # Per-instance Picard scratch (one instance per sample).
 PICARD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/picard_collectmultiplemetrics.{sample}.XXXXXX")
@@ -92,6 +94,7 @@ input = ["{config.reference}.fai"]
 output = ["{config.out_dir}/genome/genome.fa.autosomes.txt"]
 description = "GET_AUTOSOMES: autosome list from the FASTA .fai (upstream GET_AUTOSOMES; output name derives from the .fai basename, here genome.fa)"
 shell = """
+set -euo pipefail
 scripts/get_autosomes.py \\
     {input[0]} \\
     {output[0]}
@@ -117,6 +120,7 @@ input = [
 output = ["{config.out_dir}/bwa/merged_library/ataqv/broad_peak/{sample}.ataqv.json"]
 description = "ATAQV_ATAQV: ATAC-seq QC metrics (upstream MERGED_LIBRARY_ATAQV_ATAQV; organism 'NA', --ignore-read-groups, mitochondrial-reference-name when config.mito_name; SE only — the PE variant over the flT bam is not ported)"
 shell = """
+set -euo pipefail
 MITO=""
 [ -n "{config.mito_name}" ] && MITO="--mitochondrial-reference-name {config.mito_name}"
 ataqv \\
@@ -149,8 +153,10 @@ expand_inputs = [
 output = ["{config.out_dir}/bwa/merged_library/ataqv/broad_peak/html/index.html"]
 description = "ATAQV_MKARV: per-library ATAC-seq QC reports into an HTML index (upstream MERGED_LIBRARY_ATAQV_MKARV)"
 shell = """
+set -euo pipefail
 mkdir -p jsons {config.out_dir}/bwa/merged_library/ataqv/broad_peak/html
 for j in {config.out_dir}/bwa/merged_library/ataqv/broad_peak/*.ataqv.json; do
+    [ -e "$j" ] || { echo "mkarv: no ataqv JSON matched $j" >&2; exit 1; }
     # absolute target: a relative target resolves against jsons/, not the
     # workdir root (broken link -> 'metrics file not found'); -f keeps the
     # re-run safe
@@ -184,6 +190,7 @@ output = [
 ]
 description = "PLOT_MACS2_QC: MACS2 peak QC plots (upstream PLOT_MACS2_QC; scripts/plot_macs2_qc.r copied verbatim)"
 shell = """
+set -euo pipefail
 PEAKS=$(ls {config.out_dir}/bwa/merged_library/macs2/broad_peak/*.mLb.clN_peaks.broadPeak | sort)
 SAMPLES=$(echo "$PEAKS" | sed 's|.*/||; s/_peaks\\.broadPeak$//' | sed ':a;N;$!ba;s/\\n/,/g')
 scripts/plot_macs2_qc.r \\
@@ -217,6 +224,7 @@ output = [
 ]
 description = "PLOT_HOMER_ANNOTATEPEAKS: peak-annotation QC plots + MultiQC TSV (upstream PLOT_HOMER_ANNOTATEPEAKS; scripts/plot_homer_annotatepeaks.r copied verbatim)"
 shell = """
+set -euo pipefail
 ANNOS=$(ls {config.out_dir}/bwa/merged_library/macs2/broad_peak/*.mLb.clN_peaks.annotatePeaks.txt | sort)
 SAMPLES=$(echo "$ANNOS" | sed 's|.*/||; s/_peaks\\.annotatePeaks\\.txt$//' | sed ':a;N;$!ba;s/\\n/,/g')
 scripts/plot_homer_annotatepeaks.r \\
@@ -261,8 +269,11 @@ output = [
 ]
 description = "MULTIQC_CUSTOM_PEAKS: peak-count and FRiP custom content for MultiQC (upstream MULTIQC_CUSTOM_PEAKS; port-only switch config.multiqc_custom_peaks)"
 shell = """
+set -euo pipefail
 cat {input[0]} | wc -l | awk -v OFS='\\t' '{ print "{sample}", $1 }' | cat assets/multiqc/merged_library_peak_count_header.txt - > {output[0]}
 cat assets/multiqc/merged_library_frip_score_header.txt $(printf '%s\\n' {input} | tail -1) > {output[1]}
+[ -s {output[0]} ] || { echo "multiqc_custom_peaks: empty peak-count TSV for {sample}" >&2; exit 1; }
+[ -s {output[1]} ] || { echo "multiqc_custom_peaks: empty FRiP TSV for {sample}" >&2; exit 1; }
 """
 when = "config.multiqc_custom_peaks"
 
@@ -297,13 +308,18 @@ output = [
 ]
 description = "IGV: IGV session file over bigWigs, peaks and the consensus BED (upstream IGV; scripts/igv_files_to_session.py copied verbatim; no merged-replicate sets in this port, so the mLb_* tracks only)"
 shell = """
+set -euo pipefail
 RUNDIR=$PWD
 mkdir -p {config.out_dir}/igv/broad_peak
 cd {config.out_dir}
 
 find bwa/merged_library/bigwig -name "*.bigWig" -exec echo -e "{}\\t0,0,178" \\; > igv/broad_peak/mLb_bigwig.igv.txt
 find bwa/merged_library/macs2/broad_peak -maxdepth 1 -name "*Peak" -exec echo -e "{}\\t0,0,178" \\; > igv/broad_peak/mLb_peaks.igv.txt
-find bwa/merged_library/macs2/broad_peak/consensus -maxdepth 1 -name "*.bed" -exec echo -e "{}\\t0,0,0" \\; > igv/broad_peak/mLb_bed.igv.txt
+if [ -d bwa/merged_library/macs2/broad_peak/consensus ]; then
+    find bwa/merged_library/macs2/broad_peak/consensus -maxdepth 1 -name "*.bed" -exec echo -e "{}\\t0,0,0" \\; > igv/broad_peak/mLb_bed.igv.txt
+else
+    : > igv/broad_peak/mLb_bed.igv.txt
+fi
 cat igv/broad_peak/*.igv.txt > igv/broad_peak/igv_files.txt
 
 GENOME_REL=$(python3 -c "import os; print(os.path.relpath('{config.reference}', '{config.out_dir}/igv/broad_peak'))")

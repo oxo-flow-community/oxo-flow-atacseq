@@ -65,7 +65,12 @@
     "igv",
     "bwa_index",
     "custom_getchromsizes",
-    "khmer_uniquekmers"
+    "khmer_uniquekmers",
+    "gunzip_gtf",
+    "gffread",
+    "untar_bwa_index",
+    "gunzip_gene_bed",
+    "gunzip_tss_bed"
   ],
   "excluded": [],
   "not_applicable": [
@@ -97,7 +102,7 @@
     "deeptools",
     "multiqc"
   ],
-  "description": "ATAC-seq peak calling and QC: FastQC raw-read QC, Trim Galore adapter trimming, BWA-MEM alignment, Picard mark-duplicates, BAMTools filtering, MACS2 broad-peak calling, HOMER peak annotation, FRiP scoring, normalised bigWig tracks, deepTools QC plots and a combined MultiQC report. Default plan is the upstream single-end aligner=bwa main path (15 rules); when-gated branches port the paired-end path, Bowtie2/Chromap/STAR aligners, reference preparation, khmer genome-size auto-estimation (config.macs_gsize = \"\"), mitochondrial filtering, consensus peaks/DESeq2, preseq, Picard metrics, ataqv, IGV and R QC plots (28 further rules), and the merged-replicate analysis over _REP\\d+ sample groups (49 total).",
+  "description": "ATAC-seq peak calling and QC: FastQC raw-read QC, Trim Galore adapter trimming, BWA-MEM alignment, Picard mark-duplicates, BAMTools filtering, MACS2 broad-peak calling, HOMER peak annotation, FRiP scoring, normalised bigWig tracks, deepTools QC plots and a combined MultiQC report. The default plan is the upstream single-end aligner=bwa main path (15 rules, 29 rule instances for the fixture cohort) — the scope of the fleet's live-verified run. The 34 further when-gated rule names — paired-end, Bowtie2/Chromap/STAR aligners, prepare_genome convenience rules (gffread/gunzip/untar), reference preparation, khmer genome-size auto-estimation (config.macs_gsize = \"\"), mitochondrial filtering, consensus peaks/DESeq2, preseq, Picard metrics, ataqv, IGV, R QC plots, and the merged-replicate analysis over _REP\\d+ sample groups (49 total) — run only when their config keys are enabled and are covered offline by validate/lint/dry-run and CI.",
   "installation": {
     "engine": "oxo-flow >= 0.12.0 (the merged-replicate mode — _REP\\d+ sample groups plus config.merged_samples — additionally requires oxo-flow with input_groups support, Traitome/oxo-flow#231; on released engines the gate is inert and the default path is unchanged)",
     "toolchain": "pinned conda envs (envs/*.yaml) for all 49 rules — tool versions mirror the upstream biocontainers tags (multi-tool mulled images decomposed into the tools each rule invokes); envs are created by the engine on first use and pre-built login-side by the bench",
@@ -111,5 +116,5 @@
   "repo_url": "https://github.com/oxo-flow-community/oxo-flow-atacseq",
   "license": "Apache-2.0",
   "upstream_license": "MIT",
-  "updated": "2026-09-07"
+  "updated": "2026-12-16"
 }

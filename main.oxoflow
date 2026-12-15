@@ -130,7 +130,14 @@ output = [
 ]
 description = "FASTQC: raw read QC (upstream FASTQC, single-end)"
 shell = """
-[ ! -f {sample}.fastq.gz ] && ln -s {input[0]} {sample}.fastq.gz
+set -euo pipefail
+# fastqc and trimgalore run concurrently in the shared workdir and both stage
+# this symlink on a fresh run; tolerate an EEXIST race only when the link
+# resolves, otherwise fail closed.
+if [ ! -f {sample}.fastq.gz ]; then
+    ln -s {input[0]} {sample}.fastq.gz 2>/dev/null || true
+    [ -f {sample}.fastq.gz ] || { echo "fastqc: failed to stage {sample}.fastq.gz" >&2; exit 1; }
+fi
 fastqc \\
     --quiet \\
     --threads {threads} \\
@@ -158,7 +165,14 @@ output = [
 ]
 description = "TRIMGALORE: adapter trimming + per-base QC (upstream TRIMGALORE, single-end branch)"
 shell = """
-[ ! -f {sample}.fastq.gz ] && ln -s {input[0]} {sample}.fastq.gz
+set -euo pipefail
+# fastqc and trimgalore run concurrently in the shared workdir and both stage
+# this symlink on a fresh run; tolerate an EEXIST race only when the link
+# resolves, otherwise fail closed.
+if [ ! -f {sample}.fastq.gz ]; then
+    ln -s {input[0]} {sample}.fastq.gz 2>/dev/null || true
+    [ -f {sample}.fastq.gz ] || { echo "trimgalore: failed to stage {sample}.fastq.gz" >&2; exit 1; }
+fi
 trim_galore \\
     --fastqc \\
     --cores 8 \\
@@ -197,6 +211,7 @@ output = ["{config.out_dir}/bwa/library/{sample}.Lb.bam"]
 depends_on = ["ref::untar_bwa_index"]
 description = "BWA_MEM: align with BWA-MEM and filter secondary alignments (upstream BWA_MEM, single-end)"
 shell = """
+set -euo pipefail
 SM=$(echo {sample} | sed 's/_T[0-9]*$//')
 # Default: config.bwa_index is a pre-built index prefix (.amb beside it).
 # .tar.gz: the prefix lives at {config.out_dir}/genome/index/bwa — the
@@ -206,6 +221,7 @@ if [ -f "{config.bwa_index}.amb" ]; then
 else
     BWA_INDEX=$(find -L {config.out_dir}/genome/index/bwa -name '*.amb' 2>/dev/null | sed 's/\\.amb$//')
 fi
+[ -n "$BWA_INDEX" ] || { echo "bwa_mem: no BWA index found for {sample}" >&2; exit 1; }
 bwa mem \\
     -M \\
     -R '@RG\\tID:{sample}\\tSM:$SM\\tPL:ILLUMINA\\tLB:{sample}\\tPU:1' \\
@@ -213,6 +229,7 @@ bwa mem \\
     $BWA_INDEX \\
     {input[0]} \\
     | samtools view -bh -F 0x0100 -O BAM -o {config.out_dir}/bwa/library/{sample}.Lb.bam -
+[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ] || { echo "bwa_mem: empty BAM for {sample}" >&2; exit 1; }
 """
 when = "!config.paired && config.aligner == 'bwa'"
 
@@ -238,11 +255,13 @@ output = [
 ]
 description = "BAM_SORT_STATS_SAMTOOLS: coordinate sort, index, stats, flagstat, idxstats (5 upstream processes folded; same samtools 1.17 env)"
 shell = """
+set -euo pipefail
 samtools sort \\
     -@ {threads} \\
     -o {config.out_dir}/bwa/library/{sample}.Lb.sorted.bam \\
     -T {sample}.Lb.sorted \\
     {config.out_dir}/bwa/library/{sample}.Lb.bam
+[ -s {config.out_dir}/bwa/library/{sample}.Lb.sorted.bam ] || { echo "samtools_sort_stats: empty sorted BAM for {sample}" >&2; exit 1; }
 
 samtools \\
     index \\
@@ -282,7 +301,9 @@ description = "PICARD_MERGESAMFILES_LIBRARY: merge resequenced libraries (single
 # invalidates it, and the previous run's symlink must be replaced, not error
 # ("File exists") — upstream only ever runs on a fresh workdir, so it uses -s.
 shell = """
+set -euo pipefail
 ln -sf "$PWD/{input[0]}" {output[0]}
+[ -e {output[0]} ] || { echo "picard_mergesamfiles: dangling symlink for {sample}" >&2; exit 1; }
 """
 
 [rules.resources]
@@ -309,6 +330,7 @@ output = [
 ]
 description = "BAM_MARKDUPLICATES_PICARD: Picard MarkDuplicates + index + stats (upstream 4 processes folded; picard 3.0.0 + samtools 1.17 in one env)"
 shell = """
+set -euo pipefail
 XMX=$(( {config.picard_xmx_gb} * 1024 ))
 # Per-instance Picard scratch (one instance per sample; a shared repo-root
 # tmp/ dir is cross-sample scratch).
@@ -371,6 +393,7 @@ output = [
 ]
 description = "BAM_FILTER_BAMTOOLS: filter with BAMTools + index + stats (upstream BAMTOOLS_FILTER, SAMTOOLS_INDEX, BAM_STATS_SAMTOOLS folded; single-end branch — no name sort / orphan removal)"
 shell = """
+set -euo pipefail
 BLACKLIST=""
 if [ -n "{config.mito_name}" ] || [ -n "{config.raw_blacklist}" ]; then
     BLACKLIST="-L {config.out_dir}/genome/genome.fa.include_regions.bed"
@@ -386,6 +409,7 @@ samtools view \\
     | bamtools filter \\
         -out {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam \\
         -script assets/bamtools_filter_se.json
+[ -s {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam ] || { echo "bamtools_filter: empty filtered BAM for {sample}" >&2; exit 1; }
 
 samtools \\
     index \\
@@ -444,6 +468,7 @@ output = [
 ]
 description = "PICARD_MERGESAMFILES_REPLICATE: merge per-replicate filtered BAMs into one merged BAM per sample + index + stats (upstream MERGED_REPLICATE_* chain head; replicate groups from the `_REP\\d+$` sample-suffix convention)"
 shell = """
+set -euo pipefail
 XMX=$(( {config.picard_xmx_gb} * 1024 ))
 # {input} is the space-joined group file list; turn it into repeated
 # --INPUT flags (paths in this port contain no spaces). Engines without
@@ -526,6 +551,7 @@ output = [
 ]
 description = "MACS2_CALLPEAK: call peaks with MACS2 (broad-peak default, no control, single-end BAM)"
 shell = """
+set -euo pipefail
 # config.macs_gsize = "" routes the genome size through the khmer estimate
 # (ref::khmer_uniquekmers); a fixed value is used as-is (upstream
 # `if (!params.macs_gsize)` wiring).
@@ -580,6 +606,7 @@ output = ["{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN
 depends_on = ["ref::gunzip_gtf", "ref::gffread"]
 description = "HOMER_ANNOTATEPEAKS: annotate peaks with HOMER"
 shell = """
+set -euo pipefail
 # GTF source: pre-built config.gtf (default), or the GFFREAD-derived file at
 # {config.out_dir}/genome/index/ref.gtf when config.gtf is empty (see
 # ref::gffread / ref::gunzip_gtf; khmer-style selection like macs2_callpeak).
@@ -623,9 +650,11 @@ input = [
 output = ["{config.out_dir}/bwa/merged_library/macs2/broad_peak/qc/{sample}.FRiP.txt"]
 description = "FRIP_SCORE: fraction of reads in peaks (feeds the excluded MULTIQC_CUSTOM_PEAKS upstream; kept as the pipeline runs it on the default path)"
 shell = """
+set -euo pipefail
 READS_IN_PEAKS=$(intersectBed -a {input[0]} -b $(printf '%s\\n' {input} | tail -1) -bed -c -f 0.20 | awk -F '\\t' '{sum += $NF} END {print sum}')
 samtools flagstat {input[0]} > {input[0]}.flagstat
 grep 'mapped (' {input[0]}.flagstat | grep -v "primary" | awk -v a="$READS_IN_PEAKS" -v OFS='\\t' '{print "{sample}", a/$1}' > {output[0]}
+[ -s {output[0]} ] || { echo "frip_score: empty FRiP output for {sample}" >&2; exit 1; }
 """
 
 [rules.resources]
@@ -665,6 +694,7 @@ SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/genomecov.{sample}.XXXXXX")
 trap 'rm -rf "$SCRATCH"' EXIT
 
 SCALE_FACTOR=$(grep '[0-9] mapped (' $(printf '%s\\n' {input} | tail -1) | awk '{print 1000000/$1}')
+[ -n "$SCALE_FACTOR" ] || { echo "bedtools_genomecov: empty scale factor for {sample}" >&2; exit 1; }
 echo $SCALE_FACTOR > {config.out_dir}/bwa/merged_library/bigwig/scale/{sample}.mLb.clN.scale_factor.txt
 
 bedtools \\
@@ -674,8 +704,10 @@ bedtools \\
     -scale $SCALE_FACTOR \\
     -fs {config.fragment_size} \\
 > "$SCRATCH/tmp.bg"
+[ -s "$SCRATCH/tmp.bg" ] || { echo "bedtools_genomecov: empty coverage for {sample}" >&2; exit 1; }
 
 bedtools sort -i "$SCRATCH/tmp.bg" > {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph
+[ -s {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph ] || { echo "bedtools_genomecov: empty bedGraph for {sample}" >&2; exit 1; }
 """
 when = "!config.paired"
 
@@ -701,10 +733,12 @@ input = [
 output = ["{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bigWig"]
 description = "UCSC_BEDGRAPHTOBIGWIG: convert normalised bedGraph to bigWig"
 shell = """
+set -euo pipefail
 bedGraphToBigWig \\
     {input[0]} \\
     {config.chrom_sizes} \\
     {output[0]}
+[ -s {output[0]} ] || { echo "ucsc_bedgraphtobigwig: empty bigWig for {sample}" >&2; exit 1; }
 """
 
 [rules.resources]
@@ -743,6 +777,7 @@ output = [
 ]
 description = "BIGWIG_PLOT_DEEPTOOLS: computeMatrix (scale-regions + reference-point), plotProfile, plotHeatmap (upstream 4 processes folded; same deeptools 3.5.1 env)"
 shell = """
+set -euo pipefail
 computeMatrix \\
     scale-regions \\
     --regionsFileName {config.gene_bed} \\
@@ -809,6 +844,7 @@ output = [
 ]
 description = "MERGED_LIBRARY_DEEPTOOLS_PLOTFINGERPRINT: read coverage fingerprint (single-end: --extendReads fragment_size)"
 shell = """
+set -euo pipefail
 plotFingerprint \\
     --skipZeros \\
     --numberOfSamples {config.fingerprint_bins} \\
@@ -874,10 +910,12 @@ output = [
 ]
 description = "MULTIQC: aggregate QC report (upstream MULTIQC local module; multiqc_config.yml staged like upstream so `multiqc -f .` auto-loads it)"
 shell = """
+set -euo pipefail
 ln -sf assets/multiqc_config.yml multiqc_config.yml
 multiqc \\
     -f \\
     .
+[ -s multiqc_report.html ] || { echo "multiqc: report not produced" >&2; exit 1; }
 
 mkdir -p {config.out_dir}/multiqc
 # re-run safe: the engine re-runs this rule in place on config invalidation,
@@ -885,7 +923,7 @@ mkdir -p {config.out_dir}/multiqc
 rm -rf {config.out_dir}/multiqc/multiqc_data {config.out_dir}/multiqc/multiqc_plots
 mv multiqc_report.html {config.out_dir}/multiqc/
 mv multiqc_data {config.out_dir}/multiqc/
-[ -d multiqc_plots ] && mv multiqc_plots {config.out_dir}/multiqc/
+if [ -d multiqc_plots ]; then mv multiqc_plots {config.out_dir}/multiqc/; fi
 """
 when = "!config.paired && !config.skip_multiqc"
 

@@ -389,8 +389,8 @@ MultiQC/IGV divergences). At `samtools_sort_stats` time
 `scripts/merge_scope.sh` writes per-key allow markers (declared samples plus
 active `merged_samples`) and prunes stale artifacts for keys no longer
 allowed; merged-capable `input_groups` rules depend on `samtools_sort_stats`
-and gate on those markers, so disabling `skip_merge_replicates` or narrowing
-`merged_samples` in a reused workdir never consumes stale merged
+and gate on those markers, so setting `skip_merge_replicates=true` or
+narrowing `merged_samples` in a reused workdir never consumes stale merged
 pseudo-samples.
 
 **Deviations from upstream** (all documented, none change the default

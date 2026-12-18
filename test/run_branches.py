@@ -772,7 +772,11 @@ def test_narrow_rejected():
                        "S1.mLb.clN_peaks.broadPeak")
         stale.parent.mkdir(parents=True, exist_ok=True)
         stale.write_text("STALE_BROAD\n")
-        p = sb.run("--arg", "narrow_peak=true", "--rerun", expect=None)
+        # Target S1 explicitly: in a full parallel run S2's rejection can abort
+        # the scheduler before S1 starts, so S1's stale output would not be
+        # touched; the per-instance rejection must still clean its own output.
+        p = sb.run("--arg", "narrow_peak=true", "--rerun",
+                   "-t", "macs2_callpeak_S1", expect=None)
         check(p.returncode != 0, "narrow_peak=true must fail closed")
         text = p.stderr + p.stdout
         check("narrow_peak=true is not supported" in text,

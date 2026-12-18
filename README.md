@@ -36,7 +36,7 @@ covered offline by `validate`, `lint`, `dry-run` and CI.
 
 ### 1. Install oxo-flow
 
-Requires **oxo-flow >= 0.12.0**. Recommended — prebuilt release binary:
+Requires **oxo-flow >= 0.36.1** (tested floor; validated on 0.36.1+b6702d36). The port uses `optional = "any"` alternative inputs, `input_groups`, and `expand_inputs`/when-gated planning behavior; older engines are unsupported. Recommended — prebuilt release binary:
 
 ```bash
 curl -fL -o oxo-flow.tar.gz \
@@ -153,7 +153,7 @@ one config flag. See [Known divergences](#known-divergences).
 
 **Live-tested scope**: the fleet's live evidence (the badge on this
 page) covers the default single-end `aligner=bwa` path — 15 rules,
-29 rule instances on the fixture cohort. The 36 when-gated rule names
+29 rule instances on the fixture cohort. The 36 non-default rule names
 (the branches in the table above plus `merge_replicates` for the
 `_REP\d+` merged-replicate analysis) are ported and validated offline
 (`validate`, `lint`, `dry-run`, CI, and the executed stub-branch tests in
@@ -183,9 +183,9 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | FASTQC | `fastqc` / `pe::fastqc_pe` | fastqc 0.11.9 | identical command (`--quiet --threads`); PE variant in the paired branch |
 | TRIMGALORE | `trimgalore` / `pe::trimgalore_pe` | trim-galore 0.6.7 | identical command (`--fastqc --cores 8 --gzip`); PE variant uses `--paired` + `_val_1/2` outputs |
 | FASTQ_FASTQC_UMITOOLS_TRIMGALORE (UMITOOLS_EXTRACT) | — | — | **not ported** — dead code at 2.1.2: the workflow hardcodes `with_umi=false`, the branch can never fire |
-| BWA_MEM | `bwa_mem` / `pe::bwa_mem_pe` | bwa 0.7.17, samtools 1.17 | identical (`-M -R '@RG...'`, secondary-alignment filter `-F 0x0100`), `envs/bwa-samtools.yaml`; PE variant merges read groups |
-| BOWTIE2_ALIGN | `alt::bowtie2_align` | bowtie2 2.5.1, samtools 1.17 | identical (end-to-end, `--very-sensitive`, `-k 4`, SAM→BAM filter); when `aligner = "bowtie2"` |
-| CHROMAP_CHROMAP | `alt::chromap_align` | chromap 0.2.5, samtools 1.17 | identical (`-l 2000 --Tn5-shift --low-mem`); when `aligner = "chromap"` |
+| BWA_MEM | `bwa_mem` / `pe::bwa_mem_pe` | bwa 0.7.17, samtools 1.16.1 | `-M -R '@RG...'` with expanded `SM` (strips `_T[0-9]*` suffix in both SE/PE), secondary-alignment filter `-F 0x0100`; `envs/bwa-samtools.yaml`; trimmed/raw and prebuilt/tar index selection |
+| BOWTIE2_ALIGN | `alt::bowtie2_align` | bowtie2 2.4.5, samtools 1.16.1 | `bowtie2 -x/-U --threads` with read-group flags → SAM→BAM filter; when `aligner = "bowtie2"` |
+| CHROMAP_CHROMAP | `alt::chromap_align` | chromap 0.2.3, samtools 1.16.1 | `-l 2000 --Tn5-shift --low-mem`, inline index build when missing; when `aligner = "chromap"` |
 | STAR_ALIGN | `alt::star_align` | star 2.6.1d | identical (EndToEnd, `--alignIntronMax 1`, unsorted BAM); when `aligner = "star"` |
 | BAM_SORT_STATS_SAMTOOLS (SAMTOOLS_SORT + SAMTOOLS_INDEX + SAMTOOLS_STATS + SAMTOOLS_FLAGSTAT + SAMTOOLS_IDXSTATS) | `samtools_sort_stats` / `pe::pe_name_sort_remove_orphans` | samtools 1.17 | identical commands, folded into one rule (same env); PE adds name sort → `bampe_rm_orphan.py --only_fr_pairs` → coordinate sort (upstream BAM_SORT_STATS_ORPHANS) |
 | PICARD_MERGESAMFILES_LIBRARY | `picard_mergesamfiles` / `pe::bwa_mem_pe` | picard 3.0.0 | upstream symlink branch for single-library samples replicated; multi-library merge (actual MergeSamFiles) not expressible — no library source in oxo-flow |
@@ -200,7 +200,7 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | MERGED_LIBRARY_DEEPTOOLS_PLOTFINGERPRINT | `plotfingerprint` / `pe::plotfingerprint_pe` | deeptools 3.5.1 | identical (`--extendReads fragment_size`); PE omits `--extendReads` (upstream); MultiQC 1.13 parses both raw-counts and qcmetrics outputs (narrowed search pattern, see Known divergences) |
 | MULTIQC | `multiqc` / `pe::multiqc_pe` | multiqc 1.13 | upstream mechanism replicated: `multiqc_config.yml` staged in cwd, `multiqc -f .`; config `path_filters` adapted to this port's `results/` layout; PE adds the PE fastqc/trimgalore patterns |
 | BWA_INDEX | `ref::bwa_index` | bwa 0.7.17 | identical (`bwa index -p`); when `prepare_reference = true` (default false — port takes pre-built indexes) |
-| CUSTOM_GETCHROMSIZES / CUSTOM_GENOME_FASTA_INDEX (prepare_genome) | `ref::custom_getchromsizes` | samtools 1.17 (envs/picard-samtools.yaml pin) | `samtools faidx` + `cut -f 1,2` into `config.chrom_sizes`; when `prepare_reference = true` |
+| CUSTOM_GETCHROMSIZES / CUSTOM_GENOME_FASTA_INDEX (prepare_genome) | `ref::custom_getchromsizes` | samtools 1.17 (envs/samtools.yaml pin) | `samtools faidx` + `cut -f 1,2` into `config.chrom_sizes`; when `prepare_reference = true` |
 | GENOME_BLACKLIST_REGIONS (mitochondrial filtering) | `mito::genome_blacklist_regions` | bedtools 2.30.0 | sortBed/complementBed over `config.raw_blacklist`, then optional chrM drop (`config.mito_name`, `keep_mito`); when `mito_name`/`raw_blacklist` set; consumed via `-L` by `bamtools_filter` |
 | PRESEQ_LCEXTRAP | `qce::preseq_lcextrap` | preseq 3.1.2 | identical (`-verbose -bam -seed 1`; `-pe` when paired); when `skip_preseq = false` |
 | PICARD_COLLECTMULTIPLEMETRICS | `qce::picard_collectmultiplemetrics` | picard 3.0.0 | identical (5 metrics + PDFs into `picard_metrics/{,pdf}/`); when `skip_picard_metrics = false` |
@@ -244,12 +244,12 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
   `!config.paired`): the paired branch is bwa-only, matching upstream's
   paired alignment options. Misconfigurations (e.g. `paired=true` with
   `aligner="star"`) surface as validation warnings via missing inputs.
-- **PE requires `bwa_index` and produces `bwa/library/` outputs**: the
-  paired branch's `bwa_mem_pe` emits the full read group
-  (`-R '@RG\tID:{sample}\tSM:$SM\tPL:ILLUMINA\tLB:{sample}\tPU:1'`, where
-  `SM` strips a `_T[0-9]*` suffix from the sample) rather than upstream's
-  minimal `'@RG\tID:{sample}\tSM:{sample}'`; the default SE path keeps the
-  original `@RG` handling.
+- **BWA read group**: both `bwa_mem` and `bwa_mem_pe` build the read group
+  with `SM` expanded (a trailing `_T[0-9]*` suffix is stripped from the
+  sample) via a double-quoted `RG` variable
+  (`@RG\tID:{sample}\tSM:<expanded>\tPL:ILLUMINA\tLB:{sample}\tPU:1`) and
+  pass `-R "$RG"`; the paired branch emits the full read group rather than
+  upstream's minimal `@RG\tID:{sample}\tSM:{sample}`.
 - **Gated inputs and skip flags are explicit contracts**: `bwa_mem`,
   `bwa_mem_pe` and the alternative aligners use the engine's alternative-input
   mode (`optional = "any"`) to accept trimmed (default) or raw
@@ -363,12 +363,14 @@ the merged chain to run, so a plain samplesheet with the default config
 never instantiates it. With no `_REP\d+` samples the `merge_replicates`
 rule instantiates nothing and the default plan is untouched.
 
-**Engine requirements**: the merged-replicate mode uses the
-`input_groups` primitive (Traitome/oxo-flow#231, unreleased at time of
-writing). On released engines the gate is inert — the default path runs
-unchanged (the downstream rules fall back to their declared per-sample
-inputs), and a replicate run fails fast with a clear message instead of
-misbehaving.
+**Engine requirements**: oxo-flow >= 0.36.1 (tested floor; validated on
+0.36.1+b6702d36). The port relies on `optional = "any"` alternative inputs
+(0.16.0), `input_groups` (0.17.0), the `optional = "any"` when-gated-producer
+pruning fix (0.21.2), and `expand_inputs` gather-pruning behavior (0.32.0);
+older engines are unsupported. `input_groups` is active on supported engines:
+when `merged_samples` is non-empty and `skip_merge_replicates=false`,
+`merge_replicates` and the merged downstream instances run; with an empty
+`merged_samples` no merged pseudo-sample instance is created.
 
 **What happens**: `merge_replicates` folds the per-replicate filtered BAMs
 (`{sample}_REP{rep}.mLb.clN.sorted.bam`) by base id and writes the merged
@@ -383,7 +385,13 @@ the merged BAM with their identical commands, exactly like upstream's
 `MERGED_REPLICATE_CALL_ANNOTATE_PEAKS` / `..._BAM_BEDGRAPH_BIGWIG` /
 `..._PLOT_DEEPTOOLS` chain. `multiqc`/`igv` aggregate both the
 per-replicate and the merged files (upstream does the same; see the
-MultiQC/IGV divergences).
+MultiQC/IGV divergences). At `samtools_sort_stats` time
+`scripts/merge_scope.sh` writes per-key allow markers (declared samples plus
+active `merged_samples`) and prunes stale artifacts for keys no longer
+allowed; merged-capable `input_groups` rules depend on `samtools_sort_stats`
+and gate on those markers, so disabling `skip_merge_replicates` or narrowing
+`merged_samples` in a reused workdir never consumes stale merged
+pseudo-samples.
 
 **Deviations from upstream** (all documented, none change the default
 non-merge path):
@@ -404,8 +412,11 @@ non-merge path):
   directory glob), so the derived merged pseudo-samples in
   `config.merged_samples` are excluded from the consensus BED,
   featureCounts matrix and DESeq2 QC — avoiding double-counting the same
-  libraries. Merged peaks still feed MACS2/HOMER/FRiP/QC plots and multiqc/IGV
-  as merged tracks.
+  libraries. Merged pseudo-samples still feed MACS2/HOMER, FRiP, gene
+  coverage/bigWigs, deepTools plots, plotFingerprint, `multiqc_custom_peaks`,
+  MultiQC and IGV; they are excluded from the consensus/featureCounts/DESeq2
+  matrix and from `plot_macs2_qc` / `plot_homer_annotatepeaks` / `mkarv`,
+  which are driven by `config.samples_list` only.
 - **Do not mix a plain sample with its replicate base**: declaring both
   `S1` and `S1_REP1` makes `bamtools_filter` and `merge_replicates` write
   the same `S1.mLb.clN.sorted.bam` — a declared-sample conflict (the
@@ -431,16 +442,19 @@ off-by-default branch gates and the README/docs claims.
 `test/run_branches.py` is the executed evidence layer: it copies the repo
 into a temp sandbox, puts deterministic boundary stubs on `PATH` behind a
 fake `conda` wrapper, and runs the real engine (`--skip-env-setup`) through
-the default path, every single skip flag + the combined skip run, the full
-64-combination core skip matrix for SE and paired, paired defaults and
-paired opt-in/SE-only gates, merged-replicate membership + MarkDuplicates
-`--REMOVE_DUPLICATES true`, IGV with/without consensus (and stale-consensus
-handling), tar-only BWA index, GFF HOMER twins, `narrow_peak` rejection,
-mito/blacklist ordering, stale-symlink retargeting, failure injection,
-recovery and stale-output reruns, alternative aligners, khmer, prepare_reference
-and gunzip branches. Every stub validates its inputs, writes the declared
-outputs, and logs the invocation for structural/numeric assertions. See
-`test/run.sh` for details.
+the default path, each core skip flag individually + the combined skip run,
+the full 64-combination core skip matrix for SE and paired, all skip/opt-in
+gates via defaults and opt-in runs (including `skip_merge_replicates=true`)
+and stale merged-sample pruning when disabling/narrowing merged mode, paired
+defaults and paired opt-in/SE-only gates, merged-replicate membership +
+MarkDuplicates `--REMOVE_DUPLICATES true`, merged-mode exclusion of
+`plot_macs2_qc` / `plot_homer_annotatepeaks` / `mkarv`, IGV with/without
+consensus (and stale-consensus handling), tar-only BWA index, GFF HOMER
+twins, `narrow_peak` rejection, mito/blacklist ordering, stale-symlink
+retargeting, failure injection, recovery and stale-output reruns, alternative
+aligners, khmer, prepare_reference and gunzip branches. Stubs validate their
+selected inputs, write the declared outputs, and log the invocation for
+structural/numeric assertions. See `test/run.sh` for details.
 
 ## License
 

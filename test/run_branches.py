@@ -186,7 +186,7 @@ def plan_input_errors(plan, workdir=None):
             continue
         base = p["name"].split("_cohort_")[0]
         base = base.split("::")[-1]
-        if base in optional_rules or p["name"] in ("pe::multiqc_pe",):
+        if base in optional_rules:
             continue
         for inp in p.get("inputs_expanded", []):
             if inp in dead:
@@ -226,6 +226,9 @@ def test_default_se():
             check("results/trimgalore/S1_trimmed.fq.gz" in c["extra"] or
                   "results/trimgalore/S2_trimmed.fq.gz" in c["extra"],
                   "default bwa_mem should read trimmed FASTQ: %s" % c["extra"])
+            rg = c["extra"].split(" rg=", 1)[-1]
+            check("ID:S" in rg and "SM:S" in rg and "$SM" not in rg,
+                  "default bwa_mem read group not expanded: %r" % rg)
         ann = [c for c in calls if c["tool"] == "annotatePeaks.pl"]
         check(len(ann) == 2 and all("test/fixtures/genome/genes.gtf" in c["extra"] for c in ann),
               "default HOMER should read config.gtf: %r" % ann)
@@ -356,6 +359,11 @@ def test_paired_defaults():
         ]
         for f in expected:
             check(f.exists() and f.stat().st_size > 0, "paired default missing %s" % f)
+        bpe_default = [c for c in calls if c["tool"] == "bwa" and "sub=mem" in c["extra"]]
+        check(len(bpe_default) == 2 and all(
+            "SM:S" in c["extra"].split(" rg=", 1)[-1] and
+            "$SM" not in c["extra"] for c in bpe_default),
+            "paired default BWA read groups not expanded: %r" % bpe_default)
         gc = [c for c in calls if c["tool"] == "bedtools" and "sub=genomecov" in c["extra"]]
         check(len(gc) == 2 and all("pc=True" in c["extra"] for c in gc),
               "paired genomecov must use -pc: %r" % gc)
@@ -543,6 +551,7 @@ def test_merged_replicates():
               "merged plan dead inputs: %r" % plan_input_errors(d, sb.repo))
         p = sb.run(*common, "--arg", "skip_consensus_peaks=false",
                    "--arg", "skip_deseq2_qc=false", "--arg", "skip_igv=false",
+                   "--arg", "skip_peak_qc=false", "--arg", "skip_ataqv=false",
                    "--rerun")
         check(p.returncode == 0, "merged-replicate run should succeed")
         for sample in ("S1", "S2"):
@@ -593,6 +602,28 @@ def test_merged_replicates():
         mqc = sb.out("multiqc", "multiqc_data", "scanned_files.txt").read_text()
         check("S1.mLb.clN_peaks.broadPeak" in mqc,
               "MultiQC should scan merged pseudo-sample peaks")
+        # Merged pseudo-samples must be excluded from the R/mkarv QC subset
+        # (those rules are driven by config.samples_list only).
+        ataqv_calls = [c for c in calls if c["tool"] == "ataqv"]
+        ataqv_names = sorted(
+            c["extra"].split("metrics=", 1)[-1].split("/")[-1] for c in ataqv_calls)
+        check(len(ataqv_calls) == 4 and ataqv_names ==
+              ["S1_REP1.ataqv.json", "S1_REP2.ataqv.json",
+               "S2_REP1.ataqv.json", "S2_REP2.ataqv.json"],
+              "ataqv should run on declared replicates only: %r" % ataqv_names)
+        mk = [c for c in calls if c["tool"] == "mkarv"]
+        check(len(mk) == 1 and sorted(mk[0]["extra"].split("jsons=", 1)[-1].split(",")) ==
+              ["S1_REP1.ataqv.json", "S1_REP2.ataqv.json",
+               "S2_REP1.ataqv.json", "S2_REP2.ataqv.json"],
+              "mkarv membership wrong: %r" % mk)
+        rqc = [c for c in calls if c["tool"] == "Rscript" and
+               ("plot_macs2_qc.r" in c["extra"] or "plot_homer_annotatepeaks.r" in c["extra"])]
+        check(len(rqc) == 2, "expected merged-mode peak QC Rscript calls: %r" % rqc)
+        for c in rqc:
+            samples = c["extra"].split("samples=", 1)[-1]
+            check(all(s + ".mLb.clN" in samples for s in reps) and
+                  "S1.mLb.clN" not in samples and "S2.mLb.clN" not in samples,
+                  "merged pseudo-samples leaked into QC R script: %r" % c["extra"])
     finally:
         sb.cleanup()
     sb = Sandbox("merged-fail")
@@ -1062,6 +1093,10 @@ def test_branch_extras():
                                     "_2.fastq.gz" in c["extra"] and
                                     "_val_" not in c["extra"] for c in bpe),
               "paired bwa_mem_pe should read raw pair: %r" % bpe)
+        for c in bpe:
+            rg = c["extra"].split(" rg=", 1)[-1]
+            check("SM:S" in rg and "$SM" not in rg,
+                  "paired bwa_mem_pe read group not expanded: %r" % rg)
         check(sb.out("multiqc", "multiqc_report.html").exists(),
               "paired skip_trimming should complete multiqc_pe")
     finally:
@@ -1108,13 +1143,143 @@ def test_paired_optin():
         sb.cleanup()
 
 
+
+def test_rg_sm_suffix():
+    # BWA read-group SM strips a trailing _T<digits> suffix in both SE and PE
+    # (the RG string is double-quoted so $SM expands rather than staying literal).
+    sb = Sandbox("rg-sm-se")
+    try:
+        shutil.copyfile(sb.repo / "test" / "fixtures" / "raw" / "S1.fastq.gz",
+                        sb.repo / "test" / "fixtures" / "raw" / "S1_T1.fastq.gz")
+        sheet = sb.repo / "samples_t.csv"
+        sheet.write_text("name,samples\ncohort,S1_T1\n")
+        p = sb.run("--samples", "@samples_t.csv", "--rerun")
+        check(p.returncode == 0, "SE _T suffix run failed")
+        bwa = [c for c in sb.calls() if c["tool"] == "bwa" and "sub=mem" in c["extra"]]
+        check(len(bwa) == 1, "expected one SE bwa call for S1_T1: %r" % bwa)
+        if bwa:
+            rg = bwa[0]["extra"].split(" rg=", 1)[-1]
+            check("ID:S1_T1" in rg and "SM:S1\\t" in rg and "$SM" not in rg,
+                  "SE BWA SM suffix stripping wrong: %r" % rg)
+        check(sb.out("bwa", "library", "S1_T1.Lb.bam").exists(),
+              "SE _T suffix BAM output missing")
+    finally:
+        sb.cleanup()
+    sb = Sandbox("rg-sm-pe")
+    try:
+        raw = sb.repo / "test" / "fixtures" / "raw"
+        shutil.copyfile(raw / "S1_1.fastq.gz", raw / "S1_T1_1.fastq.gz")
+        shutil.copyfile(raw / "S1_2.fastq.gz", raw / "S1_T1_2.fastq.gz")
+        sheet = sb.repo / "samples_t.csv"
+        sheet.write_text("name,samples\ncohort,S1_T1\n")
+        p = sb.run("--samples", "@samples_t.csv", "--arg", "paired=true", "--rerun")
+        check(p.returncode == 0, "PE _T suffix run failed")
+        bwa = [c for c in sb.calls() if c["tool"] == "bwa" and "sub=mem" in c["extra"]]
+        check(len(bwa) == 1, "expected one PE bwa call for S1_T1: %r" % bwa)
+        if bwa:
+            rg = bwa[0]["extra"].split(" rg=", 1)[-1]
+            check("ID:S1_T1" in rg and "SM:S1\\t" in rg and "$SM" not in rg,
+                  "PE BWA SM suffix stripping wrong: %r" % rg)
+        check(sb.out("bwa", "library", "S1_T1.Lb.bam").exists(),
+              "PE _T suffix BAM output missing")
+    finally:
+        sb.cleanup()
+
+
+def test_merged_scope_stale():
+    reps = ["S1_REP1", "S1_REP2", "S2_REP1", "S2_REP2"]
+    sheet = ["--samples", "@test/fixtures/samples_replicates.csv"]
+    # A) disabling the merge branch in a reused workdir prunes stale merged
+    # pseudo-sample artifacts and never consumes them
+    sb = Sandbox("scope-skip-merge")
+    try:
+        p = sb.run(*sheet, "--arg", "merged_samples=S1,S2", "--rerun")
+        check(p.returncode == 0, "merged baseline for scope test failed")
+        for f in (
+            sb.out("bwa", "merged_library", "S1.mLb.clN.sorted.bam"),
+            sb.out("bwa", "merged_library", "macs2", "broad_peak",
+                   "S1.mLb.clN_peaks.broadPeak"),
+            sb.out("bwa", "merged_library", "bigwig", "S1.mLb.clN.bigWig"),
+            sb.out("bwa", "merged_library", "macs2", "broad_peak",
+                   "S2.mLb.clN_peaks.broadPeak"),
+        ):
+            check(f.exists(), "scope baseline missing %s" % f)
+        sb.clear_calls()
+        # no --rerun: the config change alone must invalidate and prune
+        p2 = sb.run(*sheet, "--arg", "merged_samples=S1,S2",
+                    "--arg", "skip_merge_replicates=true")
+        check(p2.returncode == 0, "skip_merge_replicates rerun failed")
+        for f in (
+            sb.out("bwa", "merged_library", "S1.mLb.clN.sorted.bam"),
+            sb.out("bwa", "merged_library", "macs2", "broad_peak",
+                   "S1.mLb.clN_peaks.broadPeak"),
+            sb.out("bwa", "merged_library", "bigwig", "S1.mLb.clN.bigWig"),
+            sb.out("bwa", "merged_library", "macs2", "broad_peak",
+                   "S2.mLb.clN_peaks.broadPeak"),
+        ):
+            check(not f.exists(), "stale merged artifact survived skip_merge: %s" % f)
+        for rep in reps:
+            check(sb.out("bwa", "merged_library", "%s.mLb.clN.sorted.bam" % rep).exists(),
+                  "declared replicate output removed: %s" % rep)
+            check(sb.out("bwa", "merged_library", "macs2", "broad_peak",
+                         "%s.mLb.clN_peaks.broadPeak" % rep).exists(),
+                  "declared replicate peak removed: %s" % rep)
+        calls = sb.calls()
+        check(not any(c["tool"] == "picard" and "MergeSamFiles" in c["extra"]
+                      for c in calls), "merge_replicates ran with skip_merge=true")
+        m2 = [c["extra"] for c in calls if c["tool"] == "macs2"]
+        check(len(m2) == 4 and all("_REP" in x for x in m2),
+              "stale merged samples consumed by macs2: %r" % m2)
+        markers = sorted(x.name for x in (sb.repo / ".oxo-flow" / "merge_scope").glob("*.ok"))
+        check(markers == sorted("%s.ok" % r for r in reps),
+              "merge-scope markers wrong after skip_merge: %r" % markers)
+        mq = sb.out("multiqc", "multiqc_data", "scanned_files.txt").read_text()
+        check("S1.mLb." not in mq and "S2.mLb." not in mq and "S1_REP1" in mq,
+              "stale merged files leaked into MultiQC scan")
+    finally:
+        sb.cleanup()
+    # B) narrowing merged_samples in a reused workdir prunes the dropped base
+    sb = Sandbox("scope-narrow")
+    try:
+        p = sb.run(*sheet, "--arg", "merged_samples=S1,S2", "--rerun")
+        check(p.returncode == 0, "merged baseline for narrow test failed")
+        sb.clear_calls()
+        p2 = sb.run(*sheet, "--arg", "merged_samples=S2")
+        check(p2.returncode == 0, "narrowed merged_samples rerun failed")
+        check(not sb.out("bwa", "merged_library", "S1.mLb.clN.sorted.bam").exists(),
+              "dropped merged base S1 BAM survived narrowing")
+        check(not sb.out("bwa", "merged_library", "macs2", "broad_peak",
+                         "S1.mLb.clN_peaks.broadPeak").exists(),
+              "dropped merged base S1 peaks survived narrowing")
+        check(sb.out("bwa", "merged_library", "S2.mLb.clN.sorted.bam").exists() and
+              sb.out("bwa", "merged_library", "macs2", "broad_peak",
+                     "S2.mLb.clN_peaks.broadPeak").exists(),
+              "retained merged base S2 outputs missing after narrowing")
+        calls = sb.calls()
+        m2 = [c["extra"] for c in calls if c["tool"] == "macs2"]
+        check("treatment=results/bwa/merged_library/S1.mLb.clN.sorted.bam" not in
+              " ".join(m2), "dropped merged base S1 consumed by macs2: %r" % m2)
+        check(any("treatment=results/bwa/merged_library/S2.mLb.clN.sorted.bam" in x
+                  for x in m2), "retained merged base S2 not processed by macs2")
+        markers = sorted(x.name for x in (sb.repo / ".oxo-flow" / "merge_scope").glob("*.ok"))
+        check(markers == sorted(["%s.ok" % r for r in reps] + ["S2.ok"]),
+              "merge-scope markers wrong after narrowing: %r" % markers)
+        mq = sb.out("multiqc", "multiqc_data", "scanned_files.txt").read_text()
+        check("S1.mLb." not in mq and "S2.mLb." in mq,
+              "narrowed MultiQC scan membership wrong")
+    finally:
+        sb.cleanup()
+
+
 def main():
     test_default_se()
+    test_rg_sm_suffix()
     test_skip_flags_executed()
     test_skip_matrix_dry_run()
     test_extras_se()
     test_igv()
     test_merged_replicates()
+    test_merged_scope_stale()
     test_paired_defaults()
     test_paired_optin()
     test_tar_index()

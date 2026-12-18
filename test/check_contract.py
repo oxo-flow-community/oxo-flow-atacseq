@@ -226,12 +226,13 @@ def main():
         "bwa_mem": [
             "| samtools view", '[ "{config.skip_trimming}" = "true" ]',
             'selected reads missing/empty', 'for ext in amb ann bwt pac sa',
-            '[ -s "${BWA_INDEX}.${ext}" ]',
+            '[ -s "${BWA_INDEX}.${ext}" ]', 'RG="@RG', '-R "$RG"',
             "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
         ],
         "bwa_mem_pe": [
             "| samtools view", '[ "{config.skip_trimming}" = "true" ]',
             'selected R1 missing/empty', 'for ext in amb ann bwt pac sa',
+            'RG="@RG', '-R "$RG"',
             "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
         ],
         "bamtools_filter": [
@@ -495,6 +496,58 @@ def main():
     for pin in ("r-base=4.1.3", "r-optparse=1.7.1", "r-upsetr=1.4.0"):
         check(pin in cons, "envs/macs2-consensus.yaml missing pin %s" % pin)
 
+    # Merge-scope cleanup/gate contract (stale merged pseudo-samples).
+    ms = read("scripts/merge_scope.sh")
+    for frag in ("allowed=", ".oxo-flow/merge_scope", "scope_dir=",
+                 "find \"$out_dir\"", 'key="${base%%.mLb.*}"',
+                 "*.FRiP.txt", "*.ataqv.json", 'rm -f -- "$f"',
+                 '! -path "*/consensus/*"', "skip_merge_replicates"):
+        if frag == "skip_merge_replicates":
+            continue
+        check(frag in ms, "scripts/merge_scope.sh missing %r" % frag)
+    sts = by_name.get("samtools_sort_stats", {}).get("block", "")
+    for frag in (". scripts/merge_scope.sh", "merge_scope_prepare",
+                 "{config.samples_list}", "{config.merged_samples}",
+                 "{config.skip_merge_replicates}"):
+        check(frag in sts, "samtools_sort_stats missing merge-scope call %r" % frag)
+    merged_consumers = [
+        "merge_replicates", "macs2_callpeak", "homer_annotatepeaks",
+        "homer_annotatepeaks_gff", "frip_score", "bedtools_genomecov",
+        "ucsc_bedgraphtobigwig", "deeptools_plots", "plotfingerprint",
+        "multiqc_custom_peaks", "bedtools_genomecov_pe", "plotfingerprint_pe",
+    ]
+    for name in merged_consumers:
+        block = by_name.get(name, {}).get("block", "")
+        if not block:
+            check(False, "merge-scope consumer missing: %s" % name)
+            continue
+        check("samtools_sort_stats" in block,
+              "%s must depend on samtools_sort_stats for merge-scope cleanup" % name)
+        check('wc_lines(\\".oxo-flow/merge_scope/{sample}.ok\\") > 0' in block,
+              "%s must gate on the merge-scope marker" % name)
+    for name in ("bwa_mem", "bwa_mem_pe"):
+        block = by_name.get(name, {}).get("block", "")
+        check("-R '@RG" not in block and "'@RG" not in block,
+              "%s still single-quotes the BWA read group (SM would stay literal)" % name)
+        check('RG="@RG' in block and '-R "$RG"' in block,
+              "%s must expand SM through a double-quoted RG variable" % name)
+
+    # Engine compatibility floor + released-feature wording.
+    readme_text = read("README.md")
+    meta_text = read("metadata.json")
+    for label, text in (("README", readme_text), ("metadata", meta_text)):
+        for stale in ("0.12.0", "Traitome/oxo-flow#231", "gate is inert",
+                      "unreleased at time of writing"):
+            check(stale not in text,
+                  "%s still carries stale engine claim %r" % (label, stale))
+        check("0.36.1" in text, "%s must document tested engine floor 0.36.1" % label)
+    check("input_groups" in readme_text and "active on supported engines" in readme_text,
+          "README must state input_groups is active on supported engines")
+    check("Merged peaks still feed MACS2/HOMER/FRiP/QC plots" not in readme_text,
+          "README still contradicts the implemented merged-QC subset")
+    check("mkarv" in readme_text and "config.samples_list" in readme_text,
+          "README must document merged exclusion from plot QC/mkarv")
+
     # Finding 4: defaults keep the default path unchanged.
     expect_config = {
         "paired": False, "aligner": "bwa", "skip_peak_annotation": False,
@@ -601,15 +654,16 @@ def main():
               install.get("engine", "").startswith("oxo-flow"),
               "metadata installation.engine invalid")
         check(isinstance(install.get("toolchain"), str) and
-              "conda" in install.get("toolchain", ""),
-              "metadata installation.toolchain should mention conda")
+              "conda" in install.get("toolchain", "") and
+              "51 rules" in install.get("toolchain", ""),
+              "metadata installation.toolchain should mention conda and 51 rules")
         reqs = install.get("requirements")
         check(isinstance(reqs, list) and len(reqs) > 0 and
               all(isinstance(r, str) and r for r in reqs),
               "metadata installation.requirements must be non-empty strings")
 
     description = metadata.get("description", "")
-    for phrase in ("15 rules", "29 rule instances", "36 further",
+    for phrase in ("15 rules", "29 rule instances", "36 further non-default",
                    "51 total", "live-verified"):
         check(phrase in description,
               "metadata description must state %r" % phrase)
@@ -645,7 +699,7 @@ def main():
                         re.escape(name), readme) is not None,
               "README does not mention rule: %s" % name)
     for phrase in (
-        "15 rules", "29 rule instances", "36 when-gated", "live-verified",
+        "15 rules", "29 rule instances", "36 non-default", "live-verified",
         "default path", "not part of the default live run",
         "MultiQC 1.13", "plotFingerprint.raw.txt", "compatibility shim",
     ):

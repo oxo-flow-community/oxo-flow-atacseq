@@ -173,12 +173,15 @@ def cmd_bwa(args):
     if sub == "mem":
         idx = None
         reads = []
+        rg = None
         i = 1
         while i < len(rest):
             a = rest[i]
             if a in ("-M",):
                 i += 1
             elif a in ("-R", "-t", "-T", "-k", "-w"):
+                if a == "-R" and i + 1 < len(rest):
+                    rg = rest[i + 1]
                 i += 2
             elif a.startswith("-"):
                 i += 1
@@ -190,6 +193,10 @@ def cmd_bwa(args):
                 i += 1
         if idx is None or not reads:
             die("bwa mem: missing index/reads %r" % args)
+        if "$SM" in (rg or "") or "$" in (rg or ""):
+            die("bwa mem: unexpanded variable in read group: %r" % rg)
+        if not rg or not rg.startswith("@RG\\tID:") or "\\tSM:" not in rg:
+            die("bwa mem: malformed read group: %r" % rg)
         for ext in ("amb", "ann", "bwt", "pac", "sa"):
             if not os.path.exists(idx + "." + ext):
                 die("bwa mem: index component missing: %s.%s" % (idx, ext))
@@ -198,7 +205,8 @@ def cmd_bwa(args):
                 die("bwa mem: read missing: %s" % r)
         sys.stdout.write("@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chr1\tLN:200000\n")
         sys.stdout.write("read1\t0\tchr1\t501\t60\t50M\t*\t0\t0\t%s\t%s\n" % ("A" * 50, "I" * 50))
-        record("bwa", args, "sub=mem index=%s reads=%s" % (idx, ",".join(reads)))
+        record("bwa", args, "sub=mem index=%s reads=%s rg=%s" % (
+            idx, ",".join(reads), rg))
         return
     die("bwa: unsupported subcommand %s" % sub)
 
@@ -498,6 +506,8 @@ def cmd_compute_matrix(args):
     scores = opt(args, "--scoreFileName")
     if not out or not mat or not regions or not scores:
         die("computeMatrix: bad args %r" % args)
+    if not os.path.exists(regions) or not os.path.exists(scores):
+        die("computeMatrix: missing regions/score input %r" % args)
     write(out, "STUB_MATRIX %s %s\n" % (regions, scores))
     write(mat, "0\t0\t0\n")
     record("computeMatrix", args, "out=%s regions=%s" % (out, regions))
@@ -539,6 +549,8 @@ def cmd_plot_fingerprint(args):
 
 
 def cmd_multiqc(args):
+    if not os.path.isfile("multiqc_config.yml"):
+        die("multiqc: staged multiqc_config.yml missing")
     write("multiqc_report.html", "<html>stub multiqc</html>\n")
     write("multiqc_data/multiqc_data.json", "{}\n")
     write("multiqc_plots/plot.png", "PNG\n")
@@ -546,9 +558,11 @@ def cmd_multiqc(args):
     for base, dirs, files in os.walk("results"):
         for f in files:
             found.append(os.path.join(base, f))
+    if not found:
+        die("multiqc: no input files found under results/")
     write("multiqc_data/scanned_files.txt", "\n".join(sorted(found)) + "\n")
     record("multiqc", args, "config_link=%s scanned=%d" % (
-        os.path.exists("multiqc_config.yml"), len(found)))
+        os.path.isfile("multiqc_config.yml"), len(found)))
 
 
 def cmd_preseq(args):
@@ -564,8 +578,15 @@ def cmd_preseq(args):
 def cmd_ataqv(args):
     metrics = opt(args, "--metrics-file")
     peak = opt(args, "--peak-file")
-    if not metrics or not peak or not os.path.exists(peak):
-        die("ataqv: bad args %r" % args)
+    tss = opt(args, "--tss-file")
+    autosomes = opt(args, "--autosomal-reference-file")
+    pos = [a for a in args if not a.startswith("-") and a not in (
+        metrics, peak, tss, autosomes, opt(args, "--name"),
+        opt(args, "--mitochondrial-reference-name"))]
+    bam = pos[-1] if pos else None
+    if (not metrics or not peak or not tss or not autosomes or not bam
+            or not all(os.path.exists(p) for p in (peak, tss, autosomes, bam))):
+        die("ataqv: bad or missing inputs %r" % args)
     write(metrics, json.dumps({"name": opt(args, "--name"), "peak_file": peak}) + "\n")
     record("ataqv", args, "metrics=%s" % metrics)
 
@@ -734,8 +755,10 @@ def cmd_chromap(args):
 
 def cmd_unique_kmers(args):
     report = opt(args, "-R")
-    if not report:
-        die("unique-kmers.py: missing -R %r" % args)
+    files = positional(args, ("-R", "-k"))
+    ref = files[-1] if files else None
+    if not report or not ref or not os.path.exists(ref):
+        die("unique-kmers.py: missing -R/reference %r" % args)
     write(report, "number: 1234567\n")
     record("unique-kmers.py", args, "report=%s" % report)
 
@@ -824,6 +847,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-

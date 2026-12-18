@@ -141,9 +141,11 @@ fi
 for ext in amb ann bwt pac sa; do
     [ -s "${BWA_INDEX}.${ext}" ] || { echo "bwa_mem_pe: missing BWA index component ${BWA_INDEX}.${ext} for {sample}" >&2; exit 1; }
 done
+RG="@RG\\tID:{sample}\\tSM:$SM\\tPL:ILLUMINA\\tLB:{sample}\\tPU:1"
+[ -n "$SM" ] || { echo "bwa_mem_pe: empty read-group SM for {sample}" >&2; exit 1; }
 bwa mem \\
     -M \\
-    -R '@RG\\tID:{sample}\\tSM:$SM\\tPL:ILLUMINA\\tLB:{sample}\\tPU:1' \\
+    -R "$RG" \\
     -t {threads} \\
     "$BWA_INDEX" \\
     "$R1" \\
@@ -271,9 +273,8 @@ name = "bedtools_genomecov_pe"
 # One instance per BAM present (per-replicate and merged-replicate);
 # the per-sample flagstat is the trailing declared input — on input_groups
 # engines the group file (the same BAM) leads {input}, so {input[0]} is
-# the BAM and the flagstat is the last entry either way; on engines
-# without input_groups support the declared inputs run the per-sample
-# chain unchanged.
+# the BAM and the flagstat is the last entry either way; the declared
+# inputs keep the per-sample paths explicit.
 input_groups = [
     { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
@@ -285,6 +286,7 @@ output = [
     "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph",
     "{config.out_dir}/bwa/merged_library/bigwig/scale/{sample}.mLb.clN.scale_factor.txt",
 ]
+depends_on = ["samtools_sort_stats"]
 description = "BEDTOOLS_GENOMECOV: 1e6-read-normalised bedGraph track, paired-end (-pc instead of -fs; upstream BEDTOOLS_GENOMECOV)"
 shell = """
 set -euo pipefail
@@ -312,7 +314,7 @@ bedtools \\
 bedtools sort -i "$SCRATCH/tmp.bg" > {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph
 [ -s {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph ] || { echo "bedtools_genomecov_pe: empty bedGraph for {sample}" >&2; exit 1; }
 """
-when = "config.paired"
+when = "config.paired && wc_lines(\".oxo-flow/merge_scope/{sample}.ok\") > 0"
 
 [rules.resources]
 threads = 6
@@ -324,9 +326,8 @@ conda = "envs/bedtools.yaml"
 [[rules]]
 name = "plotfingerprint_pe"
 # One instance per BAM present (per-replicate and merged-replicate);
-# the BAM is also declared so engines without input_groups support run
-# the per-sample chain unchanged ({input[0]} either way; the .bai rides
-# along for the DAG edge).
+# the BAM is also declared explicitly ({input[0]} is the BAM either way;
+# the .bai rides along for the DAG edge).
 input_groups = [
     { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
@@ -339,6 +340,7 @@ output = [
     "{config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.raw.txt",
     "{config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.qcmetrics.txt",
 ]
+depends_on = ["samtools_sort_stats"]
 description = "MERGED_LIBRARY_DEEPTOOLS_PLOTFINGERPRINT: read coverage fingerprint, paired-end (no --extendReads; upstream DEEPTOOLS_PLOTFINGERPRINT)"
 shell = """
 set -euo pipefail
@@ -352,7 +354,7 @@ plotFingerprint \\
     --outQualityMetrics {config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.qcmetrics.txt \\
     --numberOfProcessors {threads}
 """
-when = "config.paired && !config.skip_plot_fingerprint"
+when = "config.paired && !config.skip_plot_fingerprint && wc_lines(\".oxo-flow/merge_scope/{sample}.ok\") > 0"
 
 [rules.resources]
 threads = 12

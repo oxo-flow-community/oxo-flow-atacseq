@@ -28,25 +28,19 @@ output = [
 description = "FASTQC: raw read QC on R1 and R2 (upstream FASTQC, paired-end)"
 shell = """
 set -euo pipefail
-# fastqc_pe and trimgalore_pe run concurrently in the shared workdir and both
-# stage these symlinks on a fresh run; tolerate an EEXIST race only when the
-# link resolves, otherwise fail closed.
-if [ ! -f {sample}_1.fastq.gz ]; then
-    ln -s {input[0]} {sample}_1.fastq.gz 2>/dev/null || true
-    [ -f {sample}_1.fastq.gz ] || { echo "fastqc_pe: failed to stage {sample}_1.fastq.gz" >&2; exit 1; }
-fi
-if [ ! -f {sample}_2.fastq.gz ]; then
-    ln -s {input[1]} {sample}_2.fastq.gz 2>/dev/null || true
-    [ -f {sample}_2.fastq.gz ] || { echo "fastqc_pe: failed to stage {sample}_2.fastq.gz" >&2; exit 1; }
-fi
+. scripts/stage_input_link.sh
+# fastqc_pe and trimgalore_pe run concurrently in the shared workdir; stage
+# the links atomically at the current inputs (stale raw_dir links replaced).
+stage_input_link "{sample}_1.fastq.gz" "{input[0]}" "fastqc_pe"
+stage_input_link "{sample}_2.fastq.gz" "{input[1]}" "fastqc_pe"
+mkdir -p {config.out_dir}/fastqc/zips
 fastqc \\
     --quiet \\
     --threads {threads} \\
     -o {config.out_dir}/fastqc \\
     {sample}_1.fastq.gz \\
     {sample}_2.fastq.gz
-mkdir -p {config.out_dir}/fastqc/zips
-mv {config.out_dir}/fastqc/{sample}_1_fastqc.zip {config.out_dir}/fastqc/{sample}_2_fastqc.zip {config.out_dir}/fastqc/zips/
+mv -f {config.out_dir}/fastqc/{sample}_1_fastqc.zip {config.out_dir}/fastqc/{sample}_2_fastqc.zip {config.out_dir}/fastqc/zips/
 """
 when = "config.paired && !config.skip_fastqc && !config.skip_qc"
 
@@ -76,17 +70,12 @@ output = [
 description = "TRIMGALORE: adapter trimming + per-base QC, paired-end (upstream TRIMGALORE, paired-end branch)"
 shell = """
 set -euo pipefail
-# fastqc_pe and trimgalore_pe run concurrently in the shared workdir and both
-# stage these symlinks on a fresh run; tolerate an EEXIST race only when the
-# link resolves, otherwise fail closed.
-if [ ! -f {sample}_1.fastq.gz ]; then
-    ln -s {input[0]} {sample}_1.fastq.gz 2>/dev/null || true
-    [ -f {sample}_1.fastq.gz ] || { echo "trimgalore_pe: failed to stage {sample}_1.fastq.gz" >&2; exit 1; }
-fi
-if [ ! -f {sample}_2.fastq.gz ]; then
-    ln -s {input[1]} {sample}_2.fastq.gz 2>/dev/null || true
-    [ -f {sample}_2.fastq.gz ] || { echo "trimgalore_pe: failed to stage {sample}_2.fastq.gz" >&2; exit 1; }
-fi
+. scripts/stage_input_link.sh
+# fastqc_pe and trimgalore_pe run concurrently in the shared workdir; stage
+# the links atomically at the current inputs (stale raw_dir links replaced).
+stage_input_link "{sample}_1.fastq.gz" "{input[0]}" "trimgalore_pe"
+stage_input_link "{sample}_2.fastq.gz" "{input[1]}" "trimgalore_pe"
+mkdir -p {config.out_dir}/trimgalore/fastqc/zips {config.out_dir}/trimgalore/logs
 trim_galore \\
     --fastqc \\
     --cores 8 \\
@@ -94,11 +83,10 @@ trim_galore \\
     --gzip \\
     {sample}_1.fastq.gz \\
     {sample}_2.fastq.gz
-mkdir -p {config.out_dir}/trimgalore/fastqc/zips {config.out_dir}/trimgalore/logs
-mv {sample}_1_val_1.fq.gz {sample}_2_val_2.fq.gz {config.out_dir}/trimgalore/
-mv {sample}_1_val_1_fastqc.html {sample}_2_val_2_fastqc.html {config.out_dir}/trimgalore/fastqc/
-mv {sample}_1_val_1_fastqc.zip {sample}_2_val_2_fastqc.zip {config.out_dir}/trimgalore/fastqc/zips/
-mv {sample}_1.fastq.gz_trimming_report.txt {sample}_2.fastq.gz_trimming_report.txt {config.out_dir}/trimgalore/logs/
+mv -f {sample}_1_val_1.fq.gz {sample}_2_val_2.fq.gz {config.out_dir}/trimgalore/
+mv -f {sample}_1_val_1_fastqc.html {sample}_2_val_2_fastqc.html {config.out_dir}/trimgalore/fastqc/
+mv -f {sample}_1_val_1_fastqc.zip {sample}_2_val_2_fastqc.zip {config.out_dir}/trimgalore/fastqc/zips/
+mv -f {sample}_1.fastq.gz_trimming_report.txt {sample}_2.fastq.gz_trimming_report.txt {config.out_dir}/trimgalore/logs/
 """
 when = "config.paired && !config.skip_trimming"
 
@@ -111,27 +99,57 @@ conda = "envs/trim-galore.yaml"
 
 [[rules]]
 name = "bwa_mem_pe"
+# Same alternative-input contract as bwa_mem: trimmed pair vs raw pair
+# (skip_trimming) and pre-built prefix vs canonical extracted tar prefix.
+optional = "any"
 input = [
     "{config.out_dir}/trimgalore/{sample}_1_val_1.fq.gz",
     "{config.out_dir}/trimgalore/{sample}_2_val_2.fq.gz",
+    "{config.raw_dir}/{sample}_1.fastq.gz",
+    "{config.raw_dir}/{sample}_2.fastq.gz",
     "{config.bwa_index}.amb",
     "{config.bwa_index}.ann",
     "{config.bwa_index}.bwt",
     "{config.bwa_index}.pac",
     "{config.bwa_index}.sa",
+    "{config.out_dir}/genome/index/bwa/index.fa.amb",
+    "{config.out_dir}/genome/index/bwa/index.fa.ann",
+    "{config.out_dir}/genome/index/bwa/index.fa.bwt",
+    "{config.out_dir}/genome/index/bwa/index.fa.pac",
+    "{config.out_dir}/genome/index/bwa/index.fa.sa",
 ]
+depends_on = ["ref::untar_bwa_index", "ref::bwa_index"]
 output = ["{config.out_dir}/bwa/library/{sample}.Lb.bam"]
 description = "BWA_MEM: align R1/R2 with BWA-MEM and filter secondary alignments (upstream BWA_MEM, paired-end)"
 shell = """
 set -euo pipefail
 SM=$(echo {sample} | sed 's/_T[0-9]*$//')
+if [ "{config.skip_trimming}" = "true" ]; then
+    R1="{config.raw_dir}/{sample}_1.fastq.gz"
+    R2="{config.raw_dir}/{sample}_2.fastq.gz"
+else
+    R1="{config.out_dir}/trimgalore/{sample}_1_val_1.fq.gz"
+    R2="{config.out_dir}/trimgalore/{sample}_2_val_2.fq.gz"
+fi
+[ -s "$R1" ] || { echo "bwa_mem_pe: selected R1 missing/empty for {sample}: $R1 (skip_trimming={config.skip_trimming})" >&2; exit 1; }
+[ -s "$R2" ] || { echo "bwa_mem_pe: selected R2 missing/empty for {sample}: $R2 (skip_trimming={config.skip_trimming})" >&2; exit 1; }
+if [ -n "{config.bwa_index_src}" ]; then
+    BWA_INDEX="{config.out_dir}/genome/index/bwa/index.fa"
+else
+    BWA_INDEX="{config.bwa_index}"
+fi
+for ext in amb ann bwt pac sa; do
+    [ -s "${BWA_INDEX}.${ext}" ] || { echo "bwa_mem_pe: missing BWA index component ${BWA_INDEX}.${ext} for {sample}" >&2; exit 1; }
+done
+RG="@RG\\tID:{sample}\\tSM:$SM\\tPL:ILLUMINA\\tLB:{sample}\\tPU:1"
+[ -n "$SM" ] || { echo "bwa_mem_pe: empty read-group SM for {sample}" >&2; exit 1; }
 bwa mem \\
     -M \\
-    -R '@RG\\tID:{sample}\\tSM:$SM\\tPL:ILLUMINA\\tLB:{sample}\\tPU:1' \\
+    -R "$RG" \\
     -t {threads} \\
-    {config.bwa_index} \\
-    {input[0]} \\
-    {input[1]} \\
+    "$BWA_INDEX" \\
+    "$R1" \\
+    "$R2" \\
     | samtools view -bh -F 0x0100 -O BAM -o {config.out_dir}/bwa/library/{sample}.Lb.bam -
 [ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ] || { echo "bwa_mem_pe: empty BAM for {sample}" >&2; exit 1; }
 """
@@ -152,13 +170,19 @@ input = [
     "assets/bamtools_filter_pe.json",
 ]
 output = ["{config.out_dir}/bwa/merged_library/{sample}.mLb.flT.sorted.bam"]
+# Depend on the include-regions BED producer; a closed gate counts as
+# satisfied and the shell fails closed when a configured filter BED is absent.
+depends_on = ["mito::genome_blacklist_regions"]
 description = "BAMTOOLS_FILTER: filter with BAMTools, paired-end branch (upstream BAMTOOLS_FILTER; the PE post-filter steps — SAMTOOLS_SORT -n, BAM_REMOVE_ORPHANS, BAM_SORT_STATS_SAMTOOLS — run in pe_name_sort_remove_orphans)"
 shell = """
 set -euo pipefail
 BLACKLIST=""
 if [ -n "{config.mito_name}" ] || [ -n "{config.raw_blacklist}" ]; then
-    BLACKLIST="-L {config.out_dir}/genome/genome.fa.include_regions.bed"
+    INCLUDE_BED="{config.out_dir}/genome/genome.fa.include_regions.bed"
+    [ -s "$INCLUDE_BED" ] || { echo "bamtools_filter_pe: include-regions BED missing/empty: $INCLUDE_BED (mito::genome_blacklist_regions did not produce it)" >&2; exit 1; }
+    BLACKLIST="-L $INCLUDE_BED"
 elif [ -n "{config.blacklist}" ]; then
+    [ -s "{config.blacklist}" ] || { echo "bamtools_filter_pe: configured blacklist BED missing/empty: {config.blacklist}" >&2; exit 1; }
     BLACKLIST="-L {config.blacklist}"
 fi
 samtools view \\
@@ -249,9 +273,8 @@ name = "bedtools_genomecov_pe"
 # One instance per BAM present (per-replicate and merged-replicate);
 # the per-sample flagstat is the trailing declared input — on input_groups
 # engines the group file (the same BAM) leads {input}, so {input[0]} is
-# the BAM and the flagstat is the last entry either way; on engines
-# without input_groups support the declared inputs run the per-sample
-# chain unchanged.
+# the BAM and the flagstat is the last entry either way; the declared
+# inputs keep the per-sample paths explicit.
 input_groups = [
     { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
@@ -263,6 +286,7 @@ output = [
     "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph",
     "{config.out_dir}/bwa/merged_library/bigwig/scale/{sample}.mLb.clN.scale_factor.txt",
 ]
+depends_on = ["samtools_sort_stats"]
 description = "BEDTOOLS_GENOMECOV: 1e6-read-normalised bedGraph track, paired-end (-pc instead of -fs; upstream BEDTOOLS_GENOMECOV)"
 shell = """
 set -euo pipefail
@@ -271,7 +295,8 @@ set -euo pipefail
 # execute concurrently in the shared workdir, so a fixed tmp.bg interleaves
 # between samples (the paired sibling of main.oxoflow bedtools_genomecov).
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/genomecov_pe.{sample}.XXXXXX")
-trap 'rm -rf "$SCRATCH"' EXIT
+cleanup_genomecov_pe_scratch() { rm -rf "$SCRATCH"; }
+trap cleanup_genomecov_pe_scratch EXIT
 
 SCALE_FACTOR=$(grep '[0-9] mapped (' $(printf '%s\\n' {input} | tail -1) | awk '{print 1000000/$1}')
 [ -n "$SCALE_FACTOR" ] || { echo "bedtools_genomecov_pe: empty scale factor for {sample}" >&2; exit 1; }
@@ -289,7 +314,7 @@ bedtools \\
 bedtools sort -i "$SCRATCH/tmp.bg" > {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph
 [ -s {config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph ] || { echo "bedtools_genomecov_pe: empty bedGraph for {sample}" >&2; exit 1; }
 """
-when = "config.paired"
+when = "config.paired && wc_lines(\".oxo-flow/merge_scope/{sample}.ok\") > 0"
 
 [rules.resources]
 threads = 6
@@ -301,9 +326,8 @@ conda = "envs/bedtools.yaml"
 [[rules]]
 name = "plotfingerprint_pe"
 # One instance per BAM present (per-replicate and merged-replicate);
-# the BAM is also declared so engines without input_groups support run
-# the per-sample chain unchanged ({input[0]} either way; the .bai rides
-# along for the DAG edge).
+# the BAM is also declared explicitly ({input[0]} is the BAM either way;
+# the .bai rides along for the DAG edge).
 input_groups = [
     { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
@@ -316,6 +340,7 @@ output = [
     "{config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.raw.txt",
     "{config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.qcmetrics.txt",
 ]
+depends_on = ["samtools_sort_stats"]
 description = "MERGED_LIBRARY_DEEPTOOLS_PLOTFINGERPRINT: read coverage fingerprint, paired-end (no --extendReads; upstream DEEPTOOLS_PLOTFINGERPRINT)"
 shell = """
 set -euo pipefail
@@ -329,7 +354,7 @@ plotFingerprint \\
     --outQualityMetrics {config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.qcmetrics.txt \\
     --numberOfProcessors {threads}
 """
-when = "config.paired && !config.skip_plot_fingerprint"
+when = "config.paired && !config.skip_plot_fingerprint && wc_lines(\".oxo-flow/merge_scope/{sample}.ok\") > 0"
 
 [rules.resources]
 threads = 12
@@ -340,14 +365,13 @@ conda = "envs/deeptools.yaml"
 
 [[rules]]
 name = "multiqc_pe"
+# Same contract as the SE multiqc rule: only unconditional core outputs are
+# hard inputs; conditional branch outputs (fastqc/trimgalore, deepTools,
+# preseq, peak annotation/QC, consensus/DESeq2, merged replicates) are
+# ordered via depends_on so every skip_* combination (including paired
+# defaults, where SE-only Picard metrics/ataqv never run) is satisfiable.
 input = []
 expand_inputs = [
-    { pattern = "{config.out_dir}/fastqc/zips/{sample}_1_fastqc.zip", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/fastqc/zips/{sample}_2_fastqc.zip", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/trimgalore/fastqc/zips/{sample}_1_val_1_fastqc.zip", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/trimgalore/fastqc/zips/{sample}_2_val_2_fastqc.zip", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/trimgalore/logs/{sample}_1.fastq.gz_trimming_report.txt", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/trimgalore/logs/{sample}_2.fastq.gz_trimming_report.txt", variables = { sample = "config.samples_list" } },
     { pattern = "{config.out_dir}/bwa/library/samtools_stats/{sample}.Lb.sorted.bam.stats", variables = { sample = "config.samples_list" } },
     { pattern = "{config.out_dir}/bwa/library/samtools_stats/{sample}.Lb.sorted.bam.flagstat", variables = { sample = "config.samples_list" } },
     { pattern = "{config.out_dir}/bwa/library/samtools_stats/{sample}.Lb.sorted.bam.idxstats", variables = { sample = "config.samples_list" } },
@@ -359,28 +383,20 @@ expand_inputs = [
     { pattern = "{config.out_dir}/bwa/merged_library/samtools_stats/{sample}.mLb.clN.sorted.bam.flagstat", variables = { sample = "config.samples_list" } },
     { pattern = "{config.out_dir}/bwa/merged_library/samtools_stats/{sample}.mLb.clN.sorted.bam.idxstats", variables = { sample = "config.samples_list" } },
     { pattern = "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bigWig", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/deeptools/plotprofile/{sample}.mLb.clN.reference_point.plotProfile.tab", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.raw.txt", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.qcmetrics.txt", variables = { sample = "config.samples_list" } },
     { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.annotatePeaks.txt", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/preseq/{sample}.mLb.mkD.lc_extrap.txt", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/picard_metrics/{sample}.mLb.clN.CollectMultipleMetrics.alignment_summary_metrics", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/ataqv/broad_peak/{sample}.ataqv.json", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus/deseq2/consensus_peaks.mLb.clN.pca.vals_mqc.tsv", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/qc/macs2_peak.mLb.clN.summary.txt", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/qc/macs2_annotatePeaks.mLb.clN.summary_mqc.tsv", variables = { sample = "config.samples_list" } },
-    # merged-replicate files (config.merged_samples; empty = no-op) — see
-    # the single-end multiqc rule for the rationale.
-    { pattern = "{config.out_dir}/bwa/merged_library/samtools_stats/{sample}.mLb.clN.sorted.bam.stats", variables = { sample = "config.merged_samples" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/samtools_stats/{sample}.mLb.clN.sorted.bam.flagstat", variables = { sample = "config.merged_samples" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/samtools_stats/{sample}.mLb.clN.sorted.bam.idxstats", variables = { sample = "config.merged_samples" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bigWig", variables = { sample = "config.merged_samples" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/deeptools/plotprofile/{sample}.mLb.clN.reference_point.plotProfile.tab", variables = { sample = "config.merged_samples" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.raw.txt", variables = { sample = "config.merged_samples" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/deeptools/plotfingerprint/{sample}.mLb.clN.plotFingerprint.qcmetrics.txt", variables = { sample = "config.merged_samples" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak", variables = { sample = "config.merged_samples" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.annotatePeaks.txt", variables = { sample = "config.merged_samples" } },
+]
+depends_on = [
+    "pe::fastqc_pe", "pe::trimgalore_pe", "pe::bwa_mem_pe",
+    "pe::bamtools_filter_pe", "pe::pe_name_sort_remove_orphans",
+    "pe::bedtools_genomecov_pe", "pe::plotfingerprint_pe",
+    "samtools_sort_stats", "picard_mergesamfiles", "picard_markduplicates",
+    "merge_replicates", "macs2_callpeak", "homer_annotatepeaks",
+    "homer_annotatepeaks_gff", "frip_score", "ucsc_bedgraphtobigwig",
+    "deeptools_plots", "qce::preseq_lcextrap", "qce::plot_macs2_qc",
+    "qce::plot_homer_annotatepeaks", "qce::multiqc_custom_peaks",
+    "cons::macs2_consensus", "cons::homer_annotatepeaks_consensus",
+    "cons::homer_annotatepeaks_consensus_gff", "cons::subread_featurecounts",
+    "cons::deseq2_qc",
 ]
 output = [
     "{config.out_dir}/multiqc/multiqc_report.html",

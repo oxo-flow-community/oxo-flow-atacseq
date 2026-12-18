@@ -66,7 +66,8 @@ set -euo pipefail
 XMX=$(( {config.picard_xmx_gb} * 1024 ))
 # Per-instance Picard scratch (one instance per sample).
 PICARD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/picard_collectmultiplemetrics.{sample}.XXXXXX")
-trap 'rm -rf "$PICARD_TMP"' EXIT
+cleanup_collect_tmp() { rm -rf "$PICARD_TMP"; }
+trap cleanup_collect_tmp EXIT
 picard \\
     -Xmx${XMX}M \\
     CollectMultipleMetrics \\
@@ -155,18 +156,23 @@ description = "ATAQV_MKARV: per-library ATAC-seq QC reports into an HTML index (
 shell = """
 set -euo pipefail
 mkdir -p jsons {config.out_dir}/bwa/merged_library/ataqv/broad_peak/html
-for j in {config.out_dir}/bwa/merged_library/ataqv/broad_peak/*.ataqv.json; do
-    [ -e "$j" ] || { echo "mkarv: no ataqv JSON matched $j" >&2; exit 1; }
+rm -f jsons/*
+LINKED=0
+for j in {input}; do
+    [ -s "$j" ] || { echo "mkarv: ataqv JSON missing/empty: $j" >&2; exit 1; }
     # absolute target: a relative target resolves against jsons/, not the
     # workdir root (broken link -> 'metrics file not found'); -f keeps the
     # re-run safe
     ln -sf "$PWD/$j" jsons/
+    LINKED=$((LINKED + 1))
 done
+[ "$LINKED" -gt 0 ] || { echo "mkarv: no ataqv JSON inputs" >&2; exit 1; }
 mkarv \\
     --concurrency {threads} \\
     --force \\
     ./html/ \\
     jsons/*
+[ -s html/index.html ] || { echo "mkarv: html/index.html not produced" >&2; exit 1; }
 cp -r html/* {config.out_dir}/bwa/merged_library/ataqv/broad_peak/html/
 """
 when = "!config.paired && !config.skip_ataqv"
@@ -191,16 +197,29 @@ output = [
 description = "PLOT_MACS2_QC: MACS2 peak QC plots (upstream PLOT_MACS2_QC; scripts/plot_macs2_qc.r copied verbatim)"
 shell = """
 set -euo pipefail
-PEAKS=$(ls {config.out_dir}/bwa/merged_library/macs2/broad_peak/*.mLb.clN_peaks.broadPeak | sort)
-SAMPLES=$(echo "$PEAKS" | sed 's|.*/||; s/_peaks\\.broadPeak$//' | sed ':a;N;$!ba;s/\\n/,/g')
+# Drive the QC plots from the declared config.samples_list inputs only — a
+# directory glob would also pick up merged-replicate pseudo-samples (and
+# stale files from retired samples).
+rm -f macs2_peak.mLb.clN.summary.txt macs2_peak.mLb.clN.plots.pdf
+PEAKS=""
+for p in {input}; do
+    [ -s "$p" ] || { echo "plot_macs2_qc: peak file missing/empty: $p" >&2; exit 1; }
+    PEAKS="$PEAKS $p"
+done
+PEAKS=$(printf '%s\\n' $PEAKS | sort)
+[ -n "$PEAKS" ] || { echo "plot_macs2_qc: no peak files" >&2; exit 1; }
+PEAK_CSV=$(printf '%s\\n' $PEAKS | tr '\\n' ',' | sed 's/,$//')
+SAMPLES=$(printf '%s\\n' $PEAKS | sed 's|.*/||; s/_peaks\\.broadPeak$//' | tr '\\n' ',' | sed 's/,$//')
 scripts/plot_macs2_qc.r \\
-    -i $(echo "$PEAKS" | sed ':a;N;$!ba;s/\\n/,/g') \\
+    -i "$PEAK_CSV" \\
     -s "$SAMPLES" \\
     -o ./ \\
     -p macs2_peak.mLb.clN
+[ -s macs2_peak.mLb.clN.summary.txt ] || { echo "plot_macs2_qc: summary not produced" >&2; exit 1; }
+[ -s macs2_peak.mLb.clN.plots.pdf ] || { echo "plot_macs2_qc: plots PDF not produced" >&2; exit 1; }
 
 mkdir -p {config.out_dir}/bwa/merged_library/macs2/broad_peak/qc
-mv macs2_peak.mLb.clN.summary.txt macs2_peak.mLb.clN.plots.pdf {config.out_dir}/bwa/merged_library/macs2/broad_peak/qc/
+mv -f macs2_peak.mLb.clN.summary.txt macs2_peak.mLb.clN.plots.pdf {config.out_dir}/bwa/merged_library/macs2/broad_peak/qc/
 """
 when = "!config.skip_peak_qc && !config.skip_peak_annotation"
 
@@ -225,18 +244,30 @@ output = [
 description = "PLOT_HOMER_ANNOTATEPEAKS: peak-annotation QC plots + MultiQC TSV (upstream PLOT_HOMER_ANNOTATEPEAKS; scripts/plot_homer_annotatepeaks.r copied verbatim)"
 shell = """
 set -euo pipefail
-ANNOS=$(ls {config.out_dir}/bwa/merged_library/macs2/broad_peak/*.mLb.clN_peaks.annotatePeaks.txt | sort)
-SAMPLES=$(echo "$ANNOS" | sed 's|.*/||; s/_peaks\\.annotatePeaks\\.txt$//' | sed ':a;N;$!ba;s/\\n/,/g')
+# Drive the plots from the declared config.samples_list annotation inputs
+# (never a directory glob that would include merged-replicate pseudo-samples
+# or stale annotations from retired samples).
+rm -f macs2_annotatePeaks.mLb.clN.summary.txt macs2_annotatePeaks.mLb.clN.plots.pdf macs2_annotatePeaks.mLb.clN.summary_mqc.tsv
+ANNOS=""
+for a in {input}; do
+    [ -s "$a" ] || { echo "plot_homer_annotatepeaks: annotation missing/empty: $a" >&2; exit 1; }
+    ANNOS="$ANNOS $a"
+done
+ANNOS=$(printf '%s\\n' $ANNOS | sort)
+[ -n "$ANNOS" ] || { echo "plot_homer_annotatepeaks: no annotation files" >&2; exit 1; }
+ANNO_CSV=$(printf '%s\\n' $ANNOS | tr '\\n' ',' | sed 's/,$//')
+SAMPLES=$(printf '%s\\n' $ANNOS | sed 's|.*/||; s/_peaks\\.annotatePeaks\\.txt$//' | tr '\\n' ',' | sed 's/,$//')
 scripts/plot_homer_annotatepeaks.r \\
-    -i $(echo "$ANNOS" | sed ':a;N;$!ba;s/\\n/,/g') \\
+    -i "$ANNO_CSV" \\
     -s "$SAMPLES" \\
     -p macs2_annotatePeaks.mLb.clN \\
     -o ./
-
-find ./ -type f -name "*summary.txt" -exec cat {} \\; | cat assets/multiqc/merged_library_peak_annotation_header.txt - > macs2_annotatePeaks.mLb.clN.summary_mqc.tsv
+[ -s macs2_annotatePeaks.mLb.clN.summary.txt ] || { echo "plot_homer_annotatepeaks: summary not produced" >&2; exit 1; }
+[ -s macs2_annotatePeaks.mLb.clN.plots.pdf ] || { echo "plot_homer_annotatepeaks: plots PDF not produced" >&2; exit 1; }
+cat assets/multiqc/merged_library_peak_annotation_header.txt macs2_annotatePeaks.mLb.clN.summary.txt > macs2_annotatePeaks.mLb.clN.summary_mqc.tsv
 
 mkdir -p {config.out_dir}/bwa/merged_library/macs2/broad_peak/qc
-mv macs2_annotatePeaks.mLb.clN.summary.txt macs2_annotatePeaks.mLb.clN.plots.pdf macs2_annotatePeaks.mLb.clN.summary_mqc.tsv {config.out_dir}/bwa/merged_library/macs2/broad_peak/qc/
+mv -f macs2_annotatePeaks.mLb.clN.summary.txt macs2_annotatePeaks.mLb.clN.plots.pdf macs2_annotatePeaks.mLb.clN.summary_mqc.tsv {config.out_dir}/bwa/merged_library/macs2/broad_peak/qc/
 """
 when = "!config.skip_peak_qc && !config.skip_peak_annotation"
 
@@ -254,8 +285,7 @@ name = "multiqc_custom_peaks"
 # per-sample FRiP score is the trailing declared input — on input_groups
 # engines the group file (the same peak set) leads {input}, so {input[0]}
 # is the peak set and the FRiP score is the last entry either way; on
-# engines without input_groups support the declared inputs run the
-# per-sample chain unchanged.
+# the declared inputs keep the per-sample paths explicit.
 input_groups = [
     { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak", group_by = "sample" },
 ]
@@ -267,6 +297,7 @@ output = [
     "{config.out_dir}/bwa/merged_library/macs2/broad_peak/qc/{sample}.mLb.clN_peaks.count_mqc.tsv",
     "{config.out_dir}/bwa/merged_library/macs2/broad_peak/qc/{sample}.mLb.clN_peaks.FRiP_mqc.tsv",
 ]
+depends_on = ["samtools_sort_stats"]
 description = "MULTIQC_CUSTOM_PEAKS: peak-count and FRiP custom content for MultiQC (upstream MULTIQC_CUSTOM_PEAKS; port-only switch config.multiqc_custom_peaks)"
 shell = """
 set -euo pipefail
@@ -275,7 +306,7 @@ cat assets/multiqc/merged_library_frip_score_header.txt $(printf '%s\\n' {input}
 [ -s {output[0]} ] || { echo "multiqc_custom_peaks: empty peak-count TSV for {sample}" >&2; exit 1; }
 [ -s {output[1]} ] || { echo "multiqc_custom_peaks: empty FRiP TSV for {sample}" >&2; exit 1; }
 """
-when = "config.multiqc_custom_peaks"
+when = "config.multiqc_custom_peaks && wc_lines(\".oxo-flow/merge_scope/{sample}.ok\") > 0"
 
 [rules.resources]
 threads = 1
@@ -286,18 +317,21 @@ conda = "envs/core.yaml"
 
 [[rules]]
 name = "igv"
+# Per-sample bigWigs/peaks come from config.samples_list (declared inputs).
+# Merged-replicate tracks (config.merged_samples) and the consensus BED are
+# read only when their own branches are active, ordered through depends_on
+# (closed gates count as satisfied) — never a malformed fanned consensus
+# input and never a stale directory scan. The session lists all merged_library
+# tracks in one mLb_* set (upstream separates merged-replicate tracks into a
+# second set — see README).
 input = []
 expand_inputs = [
     { pattern = "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bigWig", variables = { sample = "config.samples_list" } },
     { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak", variables = { sample = "config.samples_list" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus/consensus_peaks.mLb.clN.bed", variables = { sample = "config.samples_list" } },
-    # merged-replicate tracks (config.merged_samples; empty = no-op) — the
-    # find-based scan below picks the files up once they exist; these
-    # patterns make the merged analysis a hard dependency. The session
-    # lists all merged_library bigWigs/peaks in one mLb_* set (upstream
-    # separates merged-replicate tracks into a second set — see README).
-    { pattern = "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bigWig", variables = { sample = "config.merged_samples" } },
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak", variables = { sample = "config.merged_samples" } },
+]
+depends_on = [
+    "macs2_callpeak", "ucsc_bedgraphtobigwig", "merge_replicates",
+    "cons::macs2_consensus",
 ]
 output = [
     "{config.out_dir}/igv/broad_peak/igv_session.xml",
@@ -306,21 +340,55 @@ output = [
     "{config.out_dir}/igv/broad_peak/mLb_peaks.igv.txt",
     "{config.out_dir}/igv/broad_peak/mLb_bed.igv.txt",
 ]
-description = "IGV: IGV session file over bigWigs, peaks and the consensus BED (upstream IGV; scripts/igv_files_to_session.py copied verbatim; no merged-replicate sets in this port, so the mLb_* tracks only)"
+description = "IGV: IGV session file over bigWigs, peaks and the consensus BED (upstream IGV; scripts/igv_files_to_session.py copied verbatim; consensus BED only when skip_consensus_peaks=false, merged tracks only when the merge branch is active)"
 shell = """
 set -euo pipefail
 RUNDIR=$PWD
 mkdir -p {config.out_dir}/igv/broad_peak
 cd {config.out_dir}
-
-find bwa/merged_library/bigwig -name "*.bigWig" -exec echo -e "{}\\t0,0,178" \\; > igv/broad_peak/mLb_bigwig.igv.txt
-find bwa/merged_library/macs2/broad_peak -maxdepth 1 -name "*Peak" -exec echo -e "{}\\t0,0,178" \\; > igv/broad_peak/mLb_peaks.igv.txt
-if [ -d bwa/merged_library/macs2/broad_peak/consensus ]; then
-    find bwa/merged_library/macs2/broad_peak/consensus -maxdepth 1 -name "*.bed" -exec echo -e "{}\\t0,0,0" \\; > igv/broad_peak/mLb_bed.igv.txt
-else
-    : > igv/broad_peak/mLb_bed.igv.txt
+BIGWIG_LIST=igv/broad_peak/mLb_bigwig.igv.txt
+PEAK_LIST=igv/broad_peak/mLb_peaks.igv.txt
+BED_LIST=igv/broad_peak/mLb_bed.igv.txt
+: > "$BIGWIG_LIST"
+: > "$PEAK_LIST"
+: > "$BED_LIST"
+PREFIX="{config.out_dir}/"
+add_track() {
+    rel="$1"
+    [ -s "$rel" ] || { echo "igv: missing/empty track in {config.out_dir}: $rel" >&2; exit 1; }
+    case "$rel" in
+        *.bigWig) printf '%s\\t0,0,178\\n' "$rel" >> "$BIGWIG_LIST" ;;
+        *.broadPeak) printf '%s\\t0,0,178\\n' "$rel" >> "$PEAK_LIST" ;;
+        *) echo "igv: unexpected track type: $rel" >&2; exit 1 ;;
+    esac
+}
+for f in {input}; do
+    case "$f" in
+        "$PREFIX"*) rel="${f#$PREFIX}" ;;
+        *) rel="$f" ;;
+    esac
+    add_track "$rel"
+done
+# Merged-replicate tracks only when the merge branch is active.
+if [ "{config.skip_merge_replicates}" != "true" ] && [ -n "{config.merged_samples}" ]; then
+    for s in $(printf '%s' "{config.merged_samples}" | tr ',' ' '); do
+        [ -n "$s" ] || continue
+        add_track "bwa/merged_library/bigwig/${s}.mLb.clN.bigWig"
+        add_track "bwa/merged_library/macs2/broad_peak/${s}.mLb.clN_peaks.broadPeak"
+    done
 fi
-cat igv/broad_peak/*.igv.txt > igv/broad_peak/igv_files.txt
+# Consensus BED only when consensus peaks are enabled; do not read a stale
+# consensus directory left by an earlier run when the branch is off.
+if [ "{config.skip_consensus_peaks}" != "true" ]; then
+    BED="bwa/merged_library/macs2/broad_peak/consensus/consensus_peaks.mLb.clN.bed"
+    [ -s "$BED" ] || { echo "igv: consensus BED missing/empty despite skip_consensus_peaks=false: $BED" >&2; exit 1; }
+    printf '%s\\t0,0,0\\n' "$BED" >> "$BED_LIST"
+fi
+sort -u -o "$BIGWIG_LIST" "$BIGWIG_LIST"
+sort -u -o "$PEAK_LIST" "$PEAK_LIST"
+sort -u -o "$BED_LIST" "$BED_LIST"
+cat "$BIGWIG_LIST" "$PEAK_LIST" "$BED_LIST" > igv/broad_peak/igv_files.txt
+[ -s igv/broad_peak/igv_files.txt ] || { echo "igv: no tracks collected" >&2; exit 1; }
 
 GENOME_REL=$(python3 -c "import os; print(os.path.relpath('{config.reference}', '{config.out_dir}/igv/broad_peak'))")
 python3 $RUNDIR/scripts/igv_files_to_session.py \\

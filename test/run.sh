@@ -126,7 +126,8 @@ grep -q '^gff = "test/fixtures/genome/genes.gff"' .refgffread-test-tmp.oxoflow  
 grep -q '^gtf = ""' .refgffread-test-tmp.oxoflow
 "$OXO" dry-run .refgffread-test-tmp.oxoflow > /tmp/oxo-dryrun-refgffread-$$.txt 2>&1
 grep -Eq 'gffread  \[run:' /tmp/oxo-dryrun-refgffread-$$.txt
-grep -Eq 'homer_annotatepeaks_S1  \[run:' /tmp/oxo-dryrun-refgffread-$$.txt
+grep -Eq 'homer_annotatepeaks_gff_S1  \[run:' /tmp/oxo-dryrun-refgffread-$$.txt
+grep -Eq 'homer_annotatepeaks_S1  \[skip: when condition false\]' /tmp/oxo-dryrun-refgffread-$$.txt
 rm -f .refgffread-test-tmp.oxoflow
 
 echo "==> dry-run with a .gz gene/tss BED source activates the bed gunzip branches"
@@ -163,5 +164,13 @@ grep -q '^bwa_index_src = "test/fixtures/genome/genome-bwa-index.tar.gz"' .refun
 grep -Eq 'untar_bwa_index  \[run:' /tmp/oxo-dryrun-refuntar-$$.txt
 grep -Eq 'bwa_mem_cohort_S1  \[run:' /tmp/oxo-dryrun-refuntar-$$.txt
 rm -f .refuntar-test-tmp.oxoflow
+
+echo "==> executed branch tests (real engine + deterministic boundary stubs)"
+# Covers default SE, every skip flag + full skip matrix, paired defaults and
+# paired gates, merged-replicate membership + MarkDuplicates, IGV/consensus,
+# tar-only BWA index, GFF HOMER twins, narrow_peak rejection, mito/blacklist
+# ordering, stale symlinks, failure injection/reruns, aligners, khmer,
+# prepare_reference and gunzip branches.
+OXO="$OXO" "$PYTHON" test/run_branches.py
 
 echo "PASS"

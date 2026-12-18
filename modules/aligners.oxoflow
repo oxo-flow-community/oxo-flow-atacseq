@@ -13,8 +13,10 @@ description = "Alternative aligner branch of the nf-core/atacseq 2.1.2 port (gat
 
 [[rules]]
 name = "bowtie2_align"
+optional = "any"
 input = [
     "{config.out_dir}/trimgalore/{sample}_trimmed.fq.gz",
+    "{config.raw_dir}/{sample}.fastq.gz",
     "{config.bowtie2_index}.1.bt2",
     "{config.bowtie2_index}.2.bt2",
     "{config.bowtie2_index}.3.bt2",
@@ -30,9 +32,19 @@ description = "BOWTIE2_ALIGN: align with Bowtie 2 (upstream BOWTIE2_ALIGN; confi
 shell = """
 set -euo pipefail
 SM=$(echo {sample} | sed 's/_T[0-9]*$//')
+if [ "{config.skip_trimming}" = "true" ]; then
+    READS="{config.raw_dir}/{sample}.fastq.gz"
+else
+    READS="{config.out_dir}/trimgalore/{sample}_trimmed.fq.gz"
+fi
+[ -s "$READS" ] || { echo "bowtie2_align: selected reads missing/empty for {sample}: $READS" >&2; exit 1; }
+for suffix in 1.bt2 2.bt2 3.bt2 4.bt2 rev.1.bt2 rev.2.bt2; do
+    [ -s "{config.bowtie2_index}.${suffix}" ] || { echo "bowtie2_align: missing index file {config.bowtie2_index}.${suffix}" >&2; exit 1; }
+done
+mkdir -p {config.out_dir}/bwa/library/log
 bowtie2 \\
     -x {config.bowtie2_index} \\
-    -U {input[0]} \\
+    -U "$READS" \\
     --threads {threads} \\
     --rg-id {sample} \\
     --rg SM:$SM \\
@@ -56,8 +68,10 @@ conda = "envs/bowtie2-samtools.yaml"
 
 [[rules]]
 name = "chromap_align"
+optional = "any"
 input = [
     "{config.out_dir}/trimgalore/{sample}_trimmed.fq.gz",
+    "{config.raw_dir}/{sample}.fastq.gz",
     "{config.reference}",
 ]
 output = ["{config.out_dir}/bwa/library/{sample}.Lb.bam"]
@@ -70,11 +84,19 @@ description = "CHROMAP_CHROMAP: align with Chromap (upstream CHROMAP_CHROMAP; co
 # hazard), so the rule refuses that configuration.
 shell = """
 set -euo pipefail
+if [ "{config.skip_trimming}" = "true" ]; then
+    READS="{config.raw_dir}/{sample}.fastq.gz"
+else
+    READS="{config.out_dir}/trimgalore/{sample}_trimmed.fq.gz"
+fi
+[ -s "$READS" ] || { echo "chromap_align: selected reads missing/empty for {sample}: $READS" >&2; exit 1; }
+[ -n "{config.chromap_index}" ] || { echo "chromap_align: config.chromap_index is empty" >&2; exit 1; }
 if [ "{config.chromap_index}" = "{config.reference}" ]; then
     echo "error: chromap_index must differ from reference (chromap -i overwrites -o)" >&2
     exit 1
 fi
 [ -f {config.chromap_index} ] || chromap -i -r {config.reference} -o {config.chromap_index}
+[ -s {config.chromap_index} ] || { echo "chromap_align: chromap index not produced: {config.chromap_index}" >&2; exit 1; }
 
 chromap \\
     -l 2000 \\
@@ -84,7 +106,7 @@ chromap \\
     -t {threads} \\
     -x {config.chromap_index} \\
     -r {config.reference} \\
-    -1 {input[0]} \\
+    -1 "$READS" \\
     -o {sample}.sam
 
 samtools view \\
@@ -105,8 +127,10 @@ conda = "envs/chromap-samtools.yaml"
 
 [[rules]]
 name = "star_align"
+optional = "any"
 input = [
     "{config.out_dir}/trimgalore/{sample}_trimmed.fq.gz",
+    "{config.raw_dir}/{sample}.fastq.gz",
     "{config.star_index}/Genome",
     "{config.star_index}/SA",
     "{config.star_index}/SAindex",
@@ -120,9 +144,18 @@ output = [
 description = "STAR_ALIGN: align with STAR (upstream STAR_ALIGN local module; config.star_index = genome dir built by STAR_GENOMEGENERATE; output renamed to <sample>.Lb.bam to feed the shared chain — upstream file is <sample>.Lb.Aligned.out.bam)"
 shell = """
 set -euo pipefail
+if [ "{config.skip_trimming}" = "true" ]; then
+    READS="{config.raw_dir}/{sample}.fastq.gz"
+else
+    READS="{config.out_dir}/trimgalore/{sample}_trimmed.fq.gz"
+fi
+[ -s "$READS" ] || { echo "star_align: selected reads missing/empty for {sample}: $READS" >&2; exit 1; }
+for f in Genome SA SAindex; do
+    [ -e "{config.star_index}/${f}" ] || { echo "star_align: missing STAR index component {config.star_index}/${f}" >&2; exit 1; }
+done
 STAR \\
     --genomeDir {config.star_index} \\
-    --readFilesIn {input[0]} \\
+    --readFilesIn "$READS" \\
     --runThreadN {threads} \\
     --outFileNamePrefix {sample}. \\
     --outSAMtype BAM Unsorted \\
@@ -135,8 +168,8 @@ STAR \\
     --outSAMattributes NH HI AS NM MD
 
 mkdir -p {config.out_dir}/bwa/library/log
-mv {sample}.Aligned.out.bam {config.out_dir}/bwa/library/{sample}.Lb.bam
-mv {sample}.Log.final.out {sample}.Log.out {sample}.Log.progress.out {config.out_dir}/bwa/library/log/
+mv -f {sample}.Aligned.out.bam {config.out_dir}/bwa/library/{sample}.Lb.bam
+mv -f {sample}.Log.final.out {sample}.Log.out {sample}.Log.progress.out {config.out_dir}/bwa/library/log/
 [ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ] || { echo "star_align: empty BAM for {sample}" >&2; exit 1; }
 """
 when = "!config.paired && config.aligner == 'star'"

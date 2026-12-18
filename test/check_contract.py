@@ -165,6 +165,7 @@ def parse_rules(text):
             "name": name_m.group(1),
             "shell": shell_m.group(1),
             "when": when_m.group(1) if when_m else None,
+            "block": block,
         })
     return rules
 
@@ -205,7 +206,7 @@ def main():
               "duplicate rule name: %s" % rule["name"])
         by_name[rule["name"]] = rule
 
-    check(len(all_rules) == 49, "expected 49 rules, found %d" % len(all_rules))
+    check(len(all_rules) == 51, "expected 51 rules, found %d" % len(all_rules))
     for name in names:
         check(bool(NAME_RE.match(name)), "rule name not snake_case: %s" % name)
     for name in DEFAULT_RULES:
@@ -223,24 +224,81 @@ def main():
 
     guards = {
         "bwa_mem": [
-            "| samtools view", '[ -n "$BWA_INDEX" ]',
+            "| samtools view", '[ "{config.skip_trimming}" = "true" ]',
+            'selected reads missing/empty', 'for ext in amb ann bwt pac sa',
+            '[ -s "${BWA_INDEX}.${ext}" ]',
             "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
         ],
         "bwa_mem_pe": [
-            "| samtools view",
+            "| samtools view", '[ "{config.skip_trimming}" = "true" ]',
+            'selected R1 missing/empty', 'for ext in amb ann bwt pac sa',
             "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
         ],
         "bamtools_filter": [
-            "| bamtools filter",
+            "| bamtools filter", 'include-regions BED missing/empty',
             "[ -s {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam ]",
         ],
         "bamtools_filter_pe": [
-            "| bamtools filter",
+            "| bamtools filter", 'include-regions BED missing/empty',
             "[ -s {config.out_dir}/bwa/merged_library/{sample}.mLb.flT.sorted.bam ]",
         ],
         "bowtie2_align": [
-            "| samtools view",
+            "| samtools view", '[ "{config.skip_trimming}" = "true" ]',
+            'selected reads missing/empty', 'missing index file',
             "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
+        ],
+        "chromap_align": [
+            '[ "{config.skip_trimming}" = "true" ]', 'selected reads missing/empty',
+            '[ -n "{config.chromap_index}" ]', 'chromap index not produced',
+            "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
+        ],
+        "star_align": [
+            '[ "{config.skip_trimming}" = "true" ]', 'selected reads missing/empty',
+            'missing STAR index component',
+            "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
+        ],
+        "macs2_callpeak": [
+            'narrow_peak=true is not supported', 'missing khmer genome-size estimate',
+            "--broad", "--broad-cutoff",
+        ],
+        "macs2_consensus": [
+            "PEAK_FILES=$(printf", "{input} | sort",
+            "requires >= 2 sample peak files",
+            "peak file missing/empty", "boolean matrix not produced",
+        ],
+        "subread_featurecounts": [
+            "for path in {input}", "expected $EXPECTED sample BAMs",
+            "duplicate sample BAMs", "counts table not produced",
+        ],
+        "igv": [
+            'skip_merge_replicates}" != "true"',
+            'skip_consensus_peaks}" != "true"',
+            'consensus BED missing/empty despite skip_consensus_peaks=false',
+            "no tracks collected",
+        ],
+        "untar_bwa_index": [
+            "mktemp -d", "expected exactly one .amb",
+            "archive missing BWA index component",
+            "canonical output missing after extract",
+        ],
+        "merge_replicates": [
+            "*.mLb.clN.sorted.bam)", "no per-replicate BAMs",
+            "MergeSamFiles", "MarkDuplicates", "--REMOVE_DUPLICATES true",
+            "cleanup_merge_tmp", "MarkDuplicates.metrics.txt",
+        ],
+        "homer_annotatepeaks": [
+            '[ -s "$GTF" ]', 'GTF missing/empty', '-gtf "$GTF"',
+        ],
+        "homer_annotatepeaks_gff": [
+            '{config.out_dir}/genome/index/ref.gtf', '[ -s "$GTF" ]',
+            '-gtf "$GTF"',
+        ],
+        "homer_annotatepeaks_consensus": [
+            '[ -s "$GTF" ]', 'GTF missing/empty', '-gtf "$GTF"',
+        ],
+        "homer_annotatepeaks_consensus_gff": [
+            '{config.out_dir}/genome/index/ref.gtf', '[ -s "$GTF" ]',
+            '-gtf "$GTF"',
         ],
         "bedtools_genomecov": [
             '[ -n "$SCALE_FACTOR" ]', '[ -s "$SCRATCH/tmp.bg" ]',
@@ -263,7 +321,6 @@ def main():
             "trap 'rm -f", '[ -s "$TMP_BED" ]', '[ -s "$TMP_OUT" ]',
             "exit 1",
         ],
-        "merge_replicates": ["exit 1"],
     }
     for name, fragments in guards.items():
         rule = by_name.get(name)
@@ -284,9 +341,10 @@ def main():
             check("[ -s multiqc_report.html ] ||" in shell,
                   "%s: missing fail-closed report validation" % name)
 
-    # Concurrency: fastqc/trimgalore (SE and PE) share workdir symlinks and
-    # run concurrently. Under set -e a losing ln -s (EEXIST) must not kill the
-    # rule; it may only be tolerated when the shared link now resolves.
+    # Concurrency + stale raw_dir: fastqc/trimgalore (SE and PE) share
+    # workdir symlinks and run concurrently through the atomic staging helper
+    # (replaces stale symlinks, refuses foreign files, fails closed on an
+    # unresolved target).
     staging = {
         "fastqc": ["{sample}.fastq.gz"],
         "trimgalore": ["{sample}.fastq.gz"],
@@ -297,27 +355,26 @@ def main():
         check(re.search(r"&&\s*ln -s\b", rule["shell"]) is None,
               "%s: '&& ln -s' is fatal under set -e on an EEXIST race" %
               rule["name"])
-        if re.search(r"ln -s(?!f)\b", rule["shell"]):
-            check("|| true" in rule["shell"] and "[ -f " in rule["shell"],
-                  "%s: non-forced ln -s must tolerate EEXIST with a "
-                  "resolved-link check" % rule["name"])
+    helper = read("scripts/stage_input_link.sh")
+    for fragment in ('[ -L "$link" ]', "readlink", 'mv -f "$tmp" "$link"',
+                     "refusing to replace non-symlink", "does not resolve to a file"):
+        check(fragment in helper,
+              "stage_input_link.sh missing contract fragment %r" % fragment)
     for name, links in staging.items():
         rule = by_name.get(name)
         if rule is None:
             errors.append("staging rule missing: %s" % name)
             continue
         shell = rule["shell"]
-        check("&& ln -s" not in shell,
-              "%s: fatal EEXIST concurrency idiom present" % name)
-        check("|| true" in shell,
-              "%s: ln -s EEXIST race fallback missing" % name)
-        check(shell.count("ln -s ") >= len(links),
-              "%s: expected %d non-forced ln -s staging commands" %
-              (name, len(links)))
+        check(". scripts/stage_input_link.sh" in shell,
+              "%s: does not source stage_input_link.sh" % name)
+        check(shell.count("stage_input_link ") >= len(links),
+              "%s: expected %d stage_input_link calls" % (name, len(links)))
         for link in links:
-            check("[ -f %s ] || {" % link in shell,
-                  "%s: missing fail-closed resolved check for %s" %
-                  (name, link))
+            check('stage_input_link "%s"' % link in shell,
+                  "%s: missing stage_input_link for %s" % (name, link))
+        check("if [ ! -f %s ]" % links[0] not in shell,
+              "%s: stale-safe staging must not reuse the old [ ! -f ] idiom" % name)
 
     mito = by_name.get("genome_blacklist_regions")
     if mito:
@@ -328,6 +385,115 @@ def main():
         check("[ -s \"$TMP_BED\" ] ||" in mito["shell"] and
               "[ -s \"$TMP_OUT\" ] ||" in mito["shell"],
               "mito rule must fail closed on empty include-regions BED")
+
+    # Skip-flag / DAG / branch contracts (audit A live-test findings).
+    for name in ("bamtools_filter", "bamtools_filter_pe"):
+        block = by_name.get(name, {}).get("block", "")
+        check('depends_on' in block and 'mito::genome_blacklist_regions' in block,
+              "%s must depend on mito::genome_blacklist_regions" % name)
+    for name, forbidden in {
+        "multiqc": ["fastqc/zips", "trimgalore/logs", "plotprofile",
+                    "plotfingerprint", "annotatePeaks.txt", "preseq",
+                    "ataqv", "pca.vals", "merged_samples"],
+        "multiqc_pe": ["fastqc/zips", "trimgalore/logs", "plotprofile",
+                       "plotfingerprint", "annotatePeaks.txt", "preseq",
+                       "ataqv", "pca.vals", "CollectMultipleMetrics",
+                       "merged_samples"],
+    }.items():
+        rule = by_name.get(name, {})
+        block = rule.get("block", "")
+        patterns = "\n".join(
+            line for line in block.splitlines()
+            if line.strip().startswith("{ pattern"))
+        for needle in forbidden:
+            check(needle not in patterns,
+                  "%s must not unconditionally declare conditional input %r" %
+                  (name, needle))
+        check('depends_on' in block,
+              "%s must order conditional producers via depends_on" % name)
+        for dep in ("deeptools_plots", "plotfingerprint", "qce::preseq_lcextrap",
+                    "cons::macs2_consensus"):
+            check(dep in block, "%s depends_on missing %s" % (name, dep))
+    igv_block = by_name.get("igv", {}).get("block", "")
+    check("consensus_peaks.mLb.clN.bed" not in igv_block.split("shell =")[0],
+          "igv must not declare the consensus BED as a fanned input")
+    check("consensus_peaks.mLb.clN.bed" in igv_block,
+          "igv shell must handle the consensus BED conditionally")
+    check('depends_on' in igv_block and 'cons::macs2_consensus' in igv_block,
+          "igv must depend on cons::macs2_consensus")
+    mc_block = by_name.get("macs2_consensus", {}).get("block", "")
+    check("ls {config.out_dir}" not in mc_block,
+          "macs2_consensus must not glob peaks on disk")
+    check("config.samples_list" in mc_block,
+          "macs2_consensus must expand config.samples_list")
+    fc_block = by_name.get("subread_featurecounts", {}).get("block", "")
+    check("BAMS=$(ls *.mLb.clN.sorted.bam" not in fc_block,
+          "subread_featurecounts must not glob BAMs")
+    check("config.samples_list" in fc_block and "for path in {input}" in fc_block,
+          "subread_featurecounts must drive membership from declared inputs/config")
+    # HOMER complementary GTF / GFFREAD twins.
+    for base, gff in (("homer_annotatepeaks", "homer_annotatepeaks_gff"),
+                      ("homer_annotatepeaks_consensus",
+                       "homer_annotatepeaks_consensus_gff")):
+        b = by_name.get(base, {})
+        g = by_name.get(gff, {})
+        check(bool(b) and bool(g), "HOMER GTF/GFF twins missing: %s / %s" % (base, gff))
+        if b and g:
+            check("config.gtf != ''" in (b.get("when") or ""),
+                  "%s must gate on non-empty config.gtf" % base)
+            check("config.gtf == ''" in (g.get("when") or "") and
+                  "config.gff != ''" in (g.get("when") or ""),
+                  "%s must gate on empty gtf + non-empty gff" % gff)
+            check("{config.out_dir}/genome/index/ref.gtf" in g["block"],
+                  "%s must declare ref.gtf input" % gff)
+            check("ref::gffread" in g["block"],
+                  "%s must depend on ref::gffread" % gff)
+    # BWA index tar contract: canonical extracted prefix + declared inputs.
+    untar = by_name.get("untar_bwa_index", {})
+    for ext in ("amb", "ann", "bwt", "pac", "sa"):
+        check("{config.out_dir}/genome/index/bwa/index.fa.%s" % ext in untar.get("block", ""),
+              "untar_bwa_index must declare canonical index.fa.%s" % ext)
+        check("{config.out_dir}/genome/index/bwa/index.fa.%s" % ext in by_name.get("bwa_mem", {}).get("block", ""),
+              "bwa_mem must declare canonical tar index.fa.%s input" % ext)
+    for name in ("bwa_mem", "bwa_mem_pe"):
+        block = by_name.get(name, {}).get("block", "")
+        check('optional = "any"' in block,
+              "%s must use alternative-input optional='any'" % name)
+        check("config.bwa_index_src" in block, "%s must select tar prefix" % name)
+    for name in ("bowtie2_align", "chromap_align", "star_align"):
+        block = by_name.get(name, {}).get("block", "")
+        check('optional = "any"' in block and "skip_trimming" in block,
+              "%s must select raw/trimmed FASTQ when skip_trimming" % name)
+
+    # Environment pins: every direct dependency pinned; RP/Bioc era pins present.
+    env_dir = os.path.join(ROOT, "envs")
+    for fname in sorted(os.listdir(env_dir)):
+        if not fname.endswith(".yaml") or fname.startswith("."):
+            continue
+        lines = read(os.path.join("envs", fname)).splitlines()
+        in_deps = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped == "dependencies:":
+                in_deps = True
+                continue
+            if in_deps and line and not line.startswith(" "):
+                in_deps = False
+            if in_deps and stripped.startswith("- "):
+                pkg = stripped[2:].strip()
+                check("=" in pkg, "envs/%s has unpinned dependency %r" % (fname, pkg))
+    deseq2 = read("envs/deseq2.yaml")
+    for pin in ("r-base=4.1.3", "bioconductor-deseq2=1.34.0",
+                "r-ggplot2=3.3.6", "r-optparse=1.7.1",
+                "r-pheatmap=1.0.12", "r-rcolorbrewer=1.1_2"):
+        check(pin in deseq2, "envs/deseq2.yaml missing pin %s" % pin)
+    rqc = read("envs/r-macs2-qc.yaml")
+    for pin in ("r-base=4.1.3", "r-ggplot2=3.3.6", "r-optparse=1.7.1",
+                "r-reshape2=1.4.4", "r-scales=1.1.1"):
+        check(pin in rqc, "envs/r-macs2-qc.yaml missing pin %s" % pin)
+    cons = read("envs/macs2-consensus.yaml")
+    for pin in ("r-base=4.1.3", "r-optparse=1.7.1", "r-upsetr=1.4.0"):
+        check(pin in cons, "envs/macs2-consensus.yaml missing pin %s" % pin)
 
     # Finding 4: defaults keep the default path unchanged.
     expect_config = {
@@ -443,8 +609,8 @@ def main():
               "metadata installation.requirements must be non-empty strings")
 
     description = metadata.get("description", "")
-    for phrase in ("15 rules", "29 rule instances", "34 further",
-                   "49 total", "live-verified"):
+    for phrase in ("15 rules", "29 rule instances", "36 further",
+                   "51 total", "live-verified"):
         check(phrase in description,
               "metadata description must state %r" % phrase)
 
@@ -479,7 +645,7 @@ def main():
                         re.escape(name), readme) is not None,
               "README does not mention rule: %s" % name)
     for phrase in (
-        "15 rules", "29 rule instances", "34 when-gated", "live-verified",
+        "15 rules", "29 rule instances", "36 when-gated", "live-verified",
         "default path", "not part of the default live run",
         "MultiQC 1.13", "plotFingerprint.raw.txt", "compatibility shim",
     ):
@@ -490,6 +656,11 @@ def main():
           "README still references the retired quay.io image")
     check("Legacy image pin" not in readme,
           "README still carries the stale legacy image pin bullet")
+    check("narrow_peak = true` is honoured" not in readme and
+          "narrow_peak = true` is honored" not in readme,
+          "README still claims narrow_peak is honoured")
+    check("narrow_peak = true" in readme and "rejected" in readme,
+          "README must document narrow_peak rejection")
 
     if errors:
         for error in errors:

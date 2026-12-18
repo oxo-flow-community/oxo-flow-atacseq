@@ -1,14 +1,15 @@
 # DESEQ2_QC: scripts/deseq2_qc.r uses DESeq2, ggplot2, optparse, pheatmap,
-# RColorBrewer. Under r-base=4.1 the solver resolves bioconductor-deseq2 to
-# the 1.3x series shipped by the upstream containers; libraries unpinned.
+# RColorBrewer. Pins are the R 4.1 / Bioconductor 3.14 era of the upstream
+# containers (mulled-v2-8849acf39a43cdd6c839a369a74c0adc823e2f91; DESeq2
+# 1.34.0 is built for r-base 4.1); every direct dependency is pinned.
 name: deseq2
 channels:
   - conda-forge
   - bioconda
 dependencies:
-  - r-base=4.1
-  - bioconductor-deseq2
-  - r-ggplot2
-  - r-optparse
-  - r-pheatmap
-  - r-rcolorbrewer
+  - r-base=4.1.3
+  - bioconductor-deseq2=1.34.0
+  - r-ggplot2=3.3.6
+  - r-optparse=1.7.1
+  - r-pheatmap=1.0.12
+  - r-rcolorbrewer=1.1_2

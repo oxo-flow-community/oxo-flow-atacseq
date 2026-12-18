@@ -34,7 +34,7 @@ bwa \\
     -p {config.bwa_index} \\
     {config.reference}
 """
-when = "config.prepare_reference && config.aligner == 'bwa'"
+when = "config.prepare_reference && config.aligner == 'bwa' && config.bwa_index_src == ''"
 
 [rules.resources]
 threads = 6
@@ -88,7 +88,15 @@ unique-kmers.py \\
     -R report.txt \\
     {config.reference}
 
-grep ^number report.txt | sed 's/^.*:.[[:blank:]]//g' > {config.out_dir}/genome/kmers.txt
+# Parse `number: <estimate>` from the khmer report regardless of spacing and
+# fail closed if the estimate is absent or non-numeric (macs2_callpeak cats
+# this file as --gsize when config.macs_gsize is empty).
+awk '/^number:/ { sub(/^number:[[:space:]]*/, ""); print; found=1; exit } END { if (!found) exit 1 }' report.txt > {config.out_dir}/genome/kmers.txt
+[ -s {config.out_dir}/genome/kmers.txt ] || { echo "khmer_uniquekmers: no number line in report.txt" >&2; exit 1; }
+GSIZE_EST=$(cat {config.out_dir}/genome/kmers.txt)
+case "$GSIZE_EST" in
+    ''|*[!0-9.]*) echo "khmer_uniquekmers: non-numeric genome-size estimate: $GSIZE_EST" >&2; exit 1 ;;
+esac
 """
 when = "config.macs_gsize == ''"
 
@@ -129,9 +137,8 @@ name = "gffread"
 # Upstream GFFREAD (prepare_genome.nf, else-if branch after GUNZIP_GTF): when
 # params.gtf is unset (empty) but params.gff is set, convert the GFF3 to GTF.
 # The port writes it to a fixed path -- {config.out_dir}/genome/index/ref.gtf --
-# because config.gtf is empty in this branch (the consumer's shell resolves
-# the produced file; upstream carries it on a channel, the port uses the
-# khmer-style fixed-path output + depends_on consumer pattern).
+# because config.gtf is empty in this branch; HOMER consumers declare this file
+# as a real input in their complementary GFF twin rules.
 input = ["{config.gff}"]
 output = ["{config.out_dir}/genome/index/ref.gtf"]
 description = "GFFREAD: convert GFF3 annotation to GTF (upstream GFFREAD; gffread 0.12.1, activated by config.gff non-empty and config.gtf empty)"
@@ -139,6 +146,7 @@ shell = """
 set -euo pipefail
 mkdir -p {config.out_dir}/genome/index
 gffread {config.gff} --keep-exon-attrs -F -T -o {config.out_dir}/genome/index/ref.gtf
+[ -s {config.out_dir}/genome/index/ref.gtf ] || { echo "gffread: empty GTF output for {config.gff}" >&2; exit 1; }
 """
 # upstream: `if (params.gtf) { GUNZIP_GTF } else if (params.gff) { GFFREAD }`
 # — only when no GTF is provided (or .gz source given) does the GFF3 build one.
@@ -153,25 +161,41 @@ conda = "envs/gffread.yaml"
 
 [[rules]]
 name = "untar_bwa_index"
-# Upstream UNTAR_BWA_INDEX (prepare_genome.nf): params.bwa_index.endsWith('.tar.gz')
-# → unpack before BWA-MEM reads it. The output prefix is the archive minus
-# '.tar.gz' — the extracted index directory, written into
-# {config.out_dir}/genome/index/bwa. The single-top-dir detection is copied
-# verbatim from upstream: only strip the top component when the archive has
-# exactly one top-level directory.
+# Upstream UNTAR_BWA_INDEX (prepare_genome.nf): unpack a BWA index tarball
+# before BWA-MEM reads it. The extracted layout/name is arbitrary, so the rule
+# publishes a canonical declared prefix -- {out_dir}/genome/index/bwa/index.fa
+# (.amb/.ann/.bwt/.pac/.sa) -- that bwa_mem / bwa_mem_pe declare as inputs;
+# extraction happens in per-instance scratch and files are copied atomically.
 input = ["{config.bwa_index_src}"]
-output = ["{config.out_dir}/genome/index/bwa"]
-description = "UNTAR_BWA_INDEX: unpack a BWA index tarball (upstream UNTAR_BWA_INDEX; activated when config.bwa_index_src is non-empty)"
+output = [
+    "{config.out_dir}/genome/index/bwa/index.fa.amb",
+    "{config.out_dir}/genome/index/bwa/index.fa.ann",
+    "{config.out_dir}/genome/index/bwa/index.fa.bwt",
+    "{config.out_dir}/genome/index/bwa/index.fa.pac",
+    "{config.out_dir}/genome/index/bwa/index.fa.sa",
+]
+description = "UNTAR_BWA_INDEX: unpack a BWA index tarball into the canonical declared prefix results/genome/index/bwa/index.fa (amb/ann/bwt/pac/sa) (upstream UNTAR_BWA_INDEX; activated when config.bwa_index_src is non-empty)"
 shell = """
 set -euo pipefail
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/untar_bwa_index.XXXXXX")
+cleanup_untar_scratch() { rm -rf "$SCRATCH"; }
+trap cleanup_untar_scratch EXIT
+tar -xzf {config.bwa_index_src} -C "$SCRATCH"
+AMB_COUNT=$(find "$SCRATCH" -type f -name '*.amb' | wc -l | tr -d ' ')
+[ "$AMB_COUNT" -eq 1 ] || { echo "untar_bwa_index: expected exactly one .amb in {config.bwa_index_src}, found $AMB_COUNT" >&2; exit 1; }
+AMB=$(find "$SCRATCH" -type f -name '*.amb')
+PREFIX="${AMB%.amb}"
 mkdir -p {config.out_dir}/genome/index/bwa
-TAR_LIST=$(tar -taf {config.bwa_index_src})
-TOP_LEVEL=$(printf '%s\\n' "$TAR_LIST" | grep -o -P "^.*?/" | uniq | wc -l || true)
-if [ "$TOP_LEVEL" -eq 1 ]; then
-    tar -C {config.out_dir}/genome/index/bwa --strip-components 1 -xavf {config.bwa_index_src}
-else
-    tar -C {config.out_dir}/genome/index/bwa -xavf {config.bwa_index_src}
-fi
+for ext in amb ann bwt pac sa; do
+    SRC="${PREFIX}.${ext}"
+    DEST="{config.out_dir}/genome/index/bwa/index.fa.${ext}"
+    [ -s "$SRC" ] || { echo "untar_bwa_index: archive missing BWA index component $SRC" >&2; exit 1; }
+    cp -f "$SRC" "${DEST}.tmp.$$"
+    mv -f "${DEST}.tmp.$$" "$DEST"
+done
+for ext in amb ann bwt pac sa; do
+    [ -s "{config.out_dir}/genome/index/bwa/index.fa.${ext}" ] || { echo "untar_bwa_index: canonical output missing after extract: index.fa.${ext}" >&2; exit 1; }
+done
 """
 when = "config.bwa_index_src != ''"
 

@@ -4,9 +4,12 @@
 # skip_consensus_peaks=false to enable, see README divergences).
 #
 # Requires >= 2 samples (upstream filters the peak channel to size > 1).
-# Peak type is broad in this port (the port's macs2_callpeak is hardcoded to
-# --broad; narrow_peak mode is not ported), so the consensus rules also use
-# broadPeak files and the broad_peak/ output layout.
+# Peak type is broad in this port (macs2_callpeak rejects narrow_peak=true),
+# so the consensus rules use broadPeak files and the broad_peak/ layout.
+# Consensus/featureCounts are driven from config.samples_list (the configured
+# sample/replicate names), never a glob: merged-replicate pseudo-samples
+# (config.merged_samples) are derived from the same libraries and are excluded
+# from the consensus/DESeq2 matrix to avoid double-counting them.
 
 [workflow]
 name = "oxo-flow-atacseq-consensus"
@@ -29,18 +32,28 @@ output = [
 description = "MACS2_CONSENSUS: merge peaks across samples, expand to a boolean matrix, emit consensus BED + SAF + UpSet plot (upstream MACS2_CONSENSUS; scripts/macs2_merged_expand.py + scripts/plot_peak_intersect.r copied verbatim from nf-core/atacseq bin/)"
 shell = """
 set -euo pipefail
-PEAK_FILES=$(ls {config.out_dir}/bwa/merged_library/macs2/broad_peak/*.mLb.clN_peaks.broadPeak | sort)
-SAMPLES=$(echo "$PEAK_FILES" | sed 's|.*/||; s/_peaks\\.broadPeak$//' | paste -sd, -)
+# Use the declared expand_inputs (config.samples_list) — never a directory
+# glob: in merged-replicate mode the glob also matches the merged
+# pseudo-sample peak sets, double-counting the same libraries.
+PEAK_FILES=$(printf '%s\\n' {input} | sort)
+N_PEAKS=$(printf '%s\\n' "$PEAK_FILES" | grep -c . || true)
+[ "$N_PEAKS" -ge 2 ] || { echo "macs2_consensus: requires >= 2 sample peak files, got $N_PEAKS" >&2; exit 1; }
+for p in $PEAK_FILES; do
+    [ -s "$p" ] || { echo "macs2_consensus: peak file missing/empty: $p" >&2; exit 1; }
+done
+SAMPLES=$(printf '%s\\n' $PEAK_FILES | sed 's|.*/||; s/_peaks\\.broadPeak$//' | tr '\\n' ',' | sed 's/,$//')
 
 sort -k1,1 -k2,2n $PEAK_FILES \\
     | mergeBed -c 2,3,4,5,6,7,8,9 -o collapse,collapse,collapse,collapse,collapse,collapse,collapse,collapse \\
     > consensus_peaks.mLb.clN.txt
+[ -s consensus_peaks.mLb.clN.txt ] || { echo "macs2_consensus: empty merged interval file" >&2; exit 1; }
 
 scripts/macs2_merged_expand.py \\
     consensus_peaks.mLb.clN.txt \\
     "$SAMPLES" \\
     consensus_peaks.mLb.clN.boolean.txt \\
     --min_replicates {config.min_reps_consensus}
+[ -s consensus_peaks.mLb.clN.boolean.txt ] || { echo "macs2_consensus: boolean matrix not produced" >&2; exit 1; }
 
 awk -v FS='\\t' -v OFS='\\t' 'FNR > 1 { print $1, $2, $3, $4, "0", "+" }' consensus_peaks.mLb.clN.boolean.txt > consensus_peaks.mLb.clN.bed
 
@@ -50,9 +63,10 @@ awk -v FS='\\t' -v OFS='\\t' 'FNR > 1 { print $4, $1, $2, $3, "+" }' consensus_p
 scripts/plot_peak_intersect.r \\
     -i consensus_peaks.mLb.clN.boolean.intersect.txt \\
     -o consensus_peaks.mLb.clN.boolean.intersect.plot.pdf
+[ -s consensus_peaks.mLb.clN.boolean.intersect.plot.pdf ] || { echo "macs2_consensus: UpSet plot not produced" >&2; exit 1; }
 
 mkdir -p {config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus
-mv consensus_peaks.mLb.clN.txt consensus_peaks.mLb.clN.boolean.txt consensus_peaks.mLb.clN.bed consensus_peaks.mLb.clN.saf consensus_peaks.mLb.clN.boolean.intersect.txt consensus_peaks.mLb.clN.boolean.intersect.plot.pdf {config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus/
+mv -f consensus_peaks.mLb.clN.txt consensus_peaks.mLb.clN.boolean.txt consensus_peaks.mLb.clN.bed consensus_peaks.mLb.clN.saf consensus_peaks.mLb.clN.boolean.intersect.txt consensus_peaks.mLb.clN.boolean.intersect.plot.pdf {config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus/
 """
 when = "!config.skip_consensus_peaks"
 
@@ -65,24 +79,62 @@ conda = "envs/macs2-consensus.yaml"
 
 [[rules]]
 name = "homer_annotatepeaks_consensus"
+# GTF branch: canonical config.gtf (pre-built or unzipped by ref::gunzip_gtf).
 input = [
     "{config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus/consensus_peaks.mLb.clN.bed",
     "{config.reference}",
     "{config.gtf}",
 ]
+depends_on = ["ref::gunzip_gtf"]
 output = ["{config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus/consensus_peaks.mLb.clN_peaks.annotatePeaks.txt"]
-description = "HOMER_ANNOTATEPEAKS: annotate consensus peaks (upstream HOMER_ANNOTATEPEAKS on the consensus BED)"
+description = "HOMER_ANNOTATEPEAKS: annotate consensus peaks with HOMER (GTF branch; upstream HOMER_ANNOTATEPEAKS on the consensus BED)"
 shell = """
 set -euo pipefail
+GTF="{config.gtf}"
+[ -s "$GTF" ] || { echo "homer_annotatepeaks_consensus: GTF missing/empty: $GTF" >&2; exit 1; }
 annotatePeaks.pl \\
     {input[0]} \\
     {config.reference} \\
     -gid \\
-    -gtf {config.gtf} \\
+    -gtf "$GTF" \\
     -cpu {threads} \\
     > {output[0]}
 """
-when = "!config.skip_consensus_peaks && !config.skip_peak_annotation"
+when = "!config.skip_consensus_peaks && !config.skip_peak_annotation && config.gtf != ''"
+
+[rules.resources]
+threads = 6
+memory = "36G"
+
+[rules.environment]
+conda = "envs/homer.yaml"
+
+[[rules]]
+name = "homer_annotatepeaks_consensus_gff"
+# Complementary GFF3 branch (config.gtf empty + config.gff set): annotates
+# from the ref::gffread-derived GTF declared as a real input; same output as
+# the GTF twin.
+input = [
+    "{config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus/consensus_peaks.mLb.clN.bed",
+    "{config.reference}",
+    "{config.out_dir}/genome/index/ref.gtf",
+]
+depends_on = ["ref::gffread"]
+output = ["{config.out_dir}/bwa/merged_library/macs2/broad_peak/consensus/consensus_peaks.mLb.clN_peaks.annotatePeaks.txt"]
+description = "HOMER_ANNOTATEPEAKS: annotate consensus peaks with HOMER (GFFREAD-derived GTF branch)"
+shell = """
+set -euo pipefail
+GTF="{config.out_dir}/genome/index/ref.gtf"
+[ -s "$GTF" ] || { echo "homer_annotatepeaks_consensus_gff: GFFREAD GTF missing/empty: $GTF" >&2; exit 1; }
+annotatePeaks.pl \\
+    {input[0]} \\
+    {config.reference} \\
+    -gid \\
+    -gtf "$GTF" \\
+    -cpu {threads} \\
+    > {output[0]}
+"""
+when = "!config.skip_consensus_peaks && !config.skip_peak_annotation && config.gtf == '' && config.gff != ''"
 
 [rules.resources]
 threads = 6
@@ -107,13 +159,32 @@ set -euo pipefail
 PAIRED=""
 [ "{config.paired}" = "true" ] && PAIRED="-p"
 
+# Quantify ONLY the declared config.samples_list BAMs from {input} (the SAF
+# input is filtered out). In merged-replicate mode a `ls *.mLb.clN.sorted.bam`
+# glob would also pick up the merged pseudo-sample BAMs (and stale files from
+# retired samples), double-counting libraries.
+BAMS=""
+for path in {input}; do
+    case "$path" in
+        *.mLb.clN.sorted.bam)
+            [ -s "$path" ] || { echo "subread_featurecounts: BAM missing/empty: $path" >&2; exit 1; }
+            BAMS="$BAMS $(basename "$path")"
+            ;;
+    esac
+done
+BAMS=$(printf '%s\\n' $BAMS | sort)
+BAM_COUNT=$(printf '%s\\n' "$BAMS" | grep -c . || true)
+EXPECTED=$(printf '%s\\n' "{config.samples_list}" | tr ',' '\\n' | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')
+[ "$BAM_COUNT" -eq "$EXPECTED" ] || { echo "subread_featurecounts: expected $EXPECTED sample BAMs from config.samples_list, got $BAM_COUNT" >&2; exit 1; }
+DUPS=$(printf '%s\\n' $BAMS | sort | uniq -d)
+[ -z "$DUPS" ] || { echo "subread_featurecounts: duplicate sample BAMs: $DUPS" >&2; exit 1; }
+
 # cd + BARE bam names: featureCounts names its count columns after the
 # paths it is given, and full relative paths survive the downstream
 # deseq2_qc.r --sample_suffix strip ('size_factors/results/...' write
 # failure, live-verified) — upstream passes bare names. -a/-o are
 # $PWD-absolute so the cd cannot break them.
 cd {config.out_dir}/bwa/merged_library
-BAMS=$(ls *.mLb.clN.sorted.bam | sort)
 featureCounts \\
     -F SAF \\
     -O \\
@@ -124,6 +195,7 @@ featureCounts \\
     -s 0 \\
     -o $PWD/macs2/broad_peak/consensus/consensus_peaks.mLb.clN.featureCounts.txt \\
     $BAMS
+[ -s $PWD/macs2/broad_peak/consensus/consensus_peaks.mLb.clN.featureCounts.txt ] || { echo "subread_featurecounts: counts table not produced" >&2; exit 1; }
 """
 when = "!config.skip_consensus_peaks"
 

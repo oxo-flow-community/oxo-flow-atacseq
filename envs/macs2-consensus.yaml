@@ -1,6 +1,7 @@
 # MACS2_CONSENSUS: bedtools (sort/mergeBed) + python (scripts/macs2_merged_expand.py,
 # stdlib only) + R (scripts/plot_peak_intersect.r -> optparse + UpSetR).
-# R libraries unpinned for the same reason as envs/r-macs2-qc.yaml.
+# Pins are the R 4.1 builds of the upstream module conda spec versions;
+# every direct dependency is pinned.
 name: macs2-consensus
 channels:
   - conda-forge
@@ -8,6 +9,6 @@ channels:
 dependencies:
   - bedtools=2.30.0
   - python=3.9
-  - r-base=4.1
-  - r-optparse
-  - r-upsetr
+  - r-base=4.1.3
+  - r-optparse=1.7.1
+  - r-upsetr=1.4.0

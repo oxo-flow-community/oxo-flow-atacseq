@@ -185,12 +185,14 @@ elif [ -n "{config.blacklist}" ]; then
     [ -s "{config.blacklist}" ] || { echo "bamtools_filter_pe: configured blacklist BED missing/empty: {config.blacklist}" >&2; exit 1; }
     BLACKLIST="-L {config.blacklist}"
 fi
+# Upstream BAMTOOLS_FILTER ext.args gates duplicate and multi-mapper removal:
+#   params.keep_dups ? '' : '-F 0x0400'
+#   params.keep_multi_map ? '' : '-q 1'
+FILTER_ARGS="-F 0x004 -F 0x0008 -f 0x001"
+[ "{config.keep_dups}" = "true" ] || FILTER_ARGS="$FILTER_ARGS -F 0x0400"
+[ "{config.keep_multi_map}" = "true" ] || FILTER_ARGS="$FILTER_ARGS -q 1"
 samtools view \\
-    -F 0x004 \\
-    -F 0x0008 \\
-    -f 0x001 \\
-    -F 0x0400 \\
-    -q 1 \\
+    $FILTER_ARGS \\
     $BLACKLIST \\
     -b {config.out_dir}/bwa/merged_library/{sample}.mLb.mkD.sorted.bam \\
     | bamtools filter \\
@@ -220,44 +222,57 @@ output = [
 description = "BAM_FILTER_BAMTOOLS (paired-end tail): name sort + BAM_REMOVE_ORPHANS (bampe_rm_orphan.py --only_fr_pairs) + coordinate sort, index, stats (upstream SAMTOOLS_SORT -n, BAM_REMOVE_ORPHANS, BAM_SORT_STATS_SAMTOOLS folded; pysam 0.19.0 + samtools 1.15.1 mulled env)"
 shell = """
 set -euo pipefail
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/pe_name_sort_remove_orphans.{sample}.XXXXXX")
+cleanup_pe_sort_orphans() { rm -rf "$SCRATCH"; }
+trap cleanup_pe_sort_orphans EXIT
+export TMPDIR="$SCRATCH"
+rm -f {output[0]} {output[1]} {output[2]} {output[3]} {output[4]}
+mkdir -p {config.out_dir}/bwa/merged_library/samtools_stats
 samtools sort \\
     -n \\
     -@ {threads} \\
-    -o {sample}.mLb.flT.name_sorted.bam \\
-    -T {sample}.mLb.flT.name_sorted \\
+    -o "$SCRATCH/{sample}.mLb.flT.name_sorted.bam" \\
+    -T "$SCRATCH/name_sort" \\
     {config.out_dir}/bwa/merged_library/{sample}.mLb.flT.sorted.bam
+[ -s "$SCRATCH/{sample}.mLb.flT.name_sorted.bam" ] || { echo "pe_name_sort_remove_orphans: empty name-sorted BAM for {sample}" >&2; exit 1; }
 
 python3 scripts/bampe_rm_orphan.py \\
-    {sample}.mLb.flT.name_sorted.bam \\
-    {sample}.mLb.clN.orphan_removed.bam \\
+    "$SCRATCH/{sample}.mLb.flT.name_sorted.bam" \\
+    "$SCRATCH/{sample}.mLb.clN.orphan_removed.bam" \\
     --only_fr_pairs
+[ -s "$SCRATCH/{sample}.mLb.clN.orphan_removed.bam" ] || { echo "pe_name_sort_remove_orphans: empty orphan-removed BAM for {sample}" >&2; exit 1; }
 
 samtools sort \\
     -@ {threads} \\
-    -o {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam \\
-    -T {sample}.mLb.clN.sorted \\
-    {sample}.mLb.clN.orphan_removed.bam
+    -o {output[0]} \\
+    -T "$SCRATCH/coord_sort" \\
+    "$SCRATCH/{sample}.mLb.clN.orphan_removed.bam"
+[ -s {output[0]} ] || { echo "pe_name_sort_remove_orphans: empty filtered BAM for {sample}" >&2; exit 1; }
 
 samtools \\
     index \\
     -@ 5 \\
-    {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam
+    {output[0]}
+[ -s {output[1]} ] || { echo "pe_name_sort_remove_orphans: missing index for {sample}" >&2; exit 1; }
 
 samtools \\
     stats \\
     --threads {threads} \\
     --reference {config.reference} \\
-    {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam \\
-    > {config.out_dir}/bwa/merged_library/samtools_stats/{sample}.mLb.clN.sorted.bam.stats
+    {output[0]} \\
+    > {output[2]}
+[ -s {output[2]} ] || { echo "pe_name_sort_remove_orphans: empty stats for {sample}" >&2; exit 1; }
 
 samtools \\
     flagstat \\
     --threads {threads} \\
-    {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam \\
-    > {config.out_dir}/bwa/merged_library/samtools_stats/{sample}.mLb.clN.sorted.bam.flagstat
+    {output[0]} \\
+    > {output[3]}
+[ -s {output[3]} ] || { echo "pe_name_sort_remove_orphans: empty flagstat for {sample}" >&2; exit 1; }
 
-samtools idxstats {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam \\
-    > {config.out_dir}/bwa/merged_library/samtools_stats/{sample}.mLb.clN.sorted.bam.idxstats
+samtools idxstats {output[0]} \\
+    > {output[4]}
+[ -s {output[4]} ] || { echo "pe_name_sort_remove_orphans: empty idxstats for {sample}" >&2; exit 1; }
 """
 when = "config.paired"
 

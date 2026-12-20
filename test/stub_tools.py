@@ -45,6 +45,24 @@ def fail_if_injected(tool, subcommand="", args=None):
             sys.exit(1)
 
 
+def empty_if_injected(tool, subcommand="", args=None):
+    """When control/empty-<tool>[_<sub>] exists, return True so the command
+    exits 0 without producing its normal output (exercises fail-closed
+    non-empty output checks)."""
+    joined = " ".join(args or [])
+    for key in (tool, "%s:%s" % (tool, subcommand) if subcommand else None):
+        if not key:
+            continue
+        marker = os.path.join(CONTROL, "empty-" + key.replace(":", "_"))
+        if os.path.exists(marker):
+            token = open(marker).read().strip()
+            if token and token != "1" and token not in joined:
+                continue
+            sys.stderr.write("stub %s: injected empty output (%s)\n" % (tool, key))
+            return True
+    return False
+
+
 def die(msg):
     sys.stderr.write("stub: %s\n" % msg)
     sys.exit(1)
@@ -230,6 +248,8 @@ def cmd_samtools(args):
         record("samtools", args, "sub=view input=%s out=%s" % (inp, out or "stdout"))
         return
     if sub == "sort":
+        if empty_if_injected("samtools", "sort", args):
+            return
         out = opt(rest, "-o")
         tmp = opt(rest, "-T")
         files = positional(rest, ("-o", "-T", "-@"))
@@ -240,6 +260,8 @@ def cmd_samtools(args):
         record("samtools", args, "sub=sort input=%s out=%s" % (inp, out))
         return
     if sub == "index":
+        if empty_if_injected("samtools", "index", args):
+            return
         files = positional(rest, ("-@", "-o"))
         target = files[-1] if files else None
         if not target or not os.path.exists(target):
@@ -248,6 +270,8 @@ def cmd_samtools(args):
         record("samtools", args, "sub=index target=%s" % target)
         return
     if sub == "stats":
+        if empty_if_injected("samtools", "stats", args):
+            return
         files = positional(rest, ("--threads", "--reference", "-r", "-@"))
         target = files[-1] if files else None
         if not target or not os.path.exists(target):
@@ -256,6 +280,8 @@ def cmd_samtools(args):
         record("samtools", args, "sub=stats target=%s" % target)
         return
     if sub == "flagstat":
+        if empty_if_injected("samtools", "flagstat", args):
+            return
         files = positional(rest, ("--threads", "-@"))
         target = files[-1] if files else None
         if not target or not os.path.exists(target):
@@ -265,6 +291,8 @@ def cmd_samtools(args):
         record("samtools", args, "sub=flagstat target=%s" % target)
         return
     if sub == "idxstats":
+        if empty_if_injected("samtools", "idxstats", args):
+            return
         target = positional(rest)[-1] if positional(rest) else None
         if not target or not os.path.exists(target):
             die("samtools idxstats: missing target %r" % args)
@@ -367,6 +395,7 @@ def cmd_macs2(args):
     treatment = opt(rest, "--treatment", "-t")
     broad = "--broad" in rest
     gsize = opt(rest, "-g", "--gsize")
+    fmt = opt(rest, "--format", "-f")
     if not name or not treatment or not os.path.exists(treatment):
         die("macs2 callpeak: bad args %r" % args)
     if broad:
@@ -377,7 +406,8 @@ def cmd_macs2(args):
     else:
         die("macs2 callpeak: narrow mode reached (must be rejected before macs2)")
     write("%s_peaks.xls" % name, "# stub macs2 xls\nchr\tstart\tend\n")
-    record("macs2", args, "name=%s treatment=%s broad=%s gsize=%s" % (name, treatment, broad, gsize))
+    record("macs2", args, "name=%s treatment=%s broad=%s gsize=%s format=%s" % (
+        name, treatment, broad, gsize, fmt))
 
 
 def cmd_annotate_peaks(args):
@@ -696,6 +726,8 @@ def cmd_rscript(args):
 
 def cmd_python3(args):
     if args and args[0].endswith("scripts/bampe_rm_orphan.py"):
+        if empty_if_injected("python3", "bampe_rm_orphan", args):
+            return
         rest = args[1:]
         pos = [a for a in rest if not a.startswith("-")]
         if len(pos) < 2 or not os.path.exists(pos[0]):

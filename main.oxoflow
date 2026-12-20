@@ -28,6 +28,10 @@ author = "oxo-flow-community"
 # Reference inputs. Upstream obtains these from nf-core iGenomes (--genome);
 # this port expects pre-built files (see README "References").
 reference = "test/fixtures/genome/genome.fa"          # params.fasta
+# FASTA index used by Picard/ataqv consumers; defaults beside the fixture
+# reference. Set this to a writable output path when `reference` is read-only
+# (ref::custom_getchromsizes produces it without writing beside the input).
+fai = "test/fixtures/genome/genome.fa.fai"
 bwa_index = "test/fixtures/genome/genome.fa"          # params.bwa — index prefix (.amb/.ann/.bwt/.pac/.sa beside it)
 bwa_index_src = ""                                    # optional .tar.gz source; when set, ref::untar_bwa_index unpacks it to the canonical prefix results/genome/index/bwa/index.fa and BWA-MEM reads that instead of config.bwa_index (upstream UNTAR_BWA_INDEX)
 gtf = "test/fixtures/genome/genes.gtf"                # params.gtf — canonical GTF read by consumers (HOMER, ...)
@@ -274,6 +278,11 @@ output = [
 description = "BAM_SORT_STATS_SAMTOOLS: coordinate sort, index, stats, flagstat, idxstats (5 upstream processes folded; same samtools 1.17 env)"
 shell = """
 set -euo pipefail
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/samtools_sort_stats.{sample}.XXXXXX")
+cleanup_samtools_sort_stats() { rm -rf "$SCRATCH"; }
+trap cleanup_samtools_sort_stats EXIT
+export TMPDIR="$SCRATCH"
+rm -f {output[0]} {output[1]} {output[2]} {output[3]} {output[4]}
 # Merge-scope guard: refresh allowed sample markers and prune stale merged
 # pseudo-sample artifacts before any input_groups consumer can run (those
 # rules depend_on samtools_sort_stats and gate on the marker).
@@ -285,31 +294,35 @@ fi
 merge_scope_prepare "{config.out_dir}" "{config.samples_list}" "$MERGE_SCOPE_MERGED" ".oxo-flow/merge_scope"
 samtools sort \\
     -@ {threads} \\
-    -o {config.out_dir}/bwa/library/{sample}.Lb.sorted.bam \\
-    -T {sample}.Lb.sorted \\
+    -o {output[0]} \\
+    -T "$SCRATCH/sort" \\
     {config.out_dir}/bwa/library/{sample}.Lb.bam
-[ -s {config.out_dir}/bwa/library/{sample}.Lb.sorted.bam ] || { echo "samtools_sort_stats: empty sorted BAM for {sample}" >&2; exit 1; }
+[ -s {output[0]} ] || { echo "samtools_sort_stats: empty sorted BAM for {sample}" >&2; exit 1; }
 
 samtools \\
     index \\
     -@ 5 \\
-    {config.out_dir}/bwa/library/{sample}.Lb.sorted.bam
+    {output[0]}
+[ -s {output[1]} ] || { echo "samtools_sort_stats: missing index for {sample}" >&2; exit 1; }
 
 samtools \\
     stats \\
     --threads {threads} \\
     --reference {config.reference} \\
-    {config.out_dir}/bwa/library/{sample}.Lb.sorted.bam \\
-    > {config.out_dir}/bwa/library/samtools_stats/{sample}.Lb.sorted.bam.stats
+    {output[0]} \\
+    > {output[2]}
+[ -s {output[2]} ] || { echo "samtools_sort_stats: empty stats for {sample}" >&2; exit 1; }
 
 samtools \\
     flagstat \\
     --threads {threads} \\
-    {config.out_dir}/bwa/library/{sample}.Lb.sorted.bam \\
-    > {config.out_dir}/bwa/library/samtools_stats/{sample}.Lb.sorted.bam.flagstat
+    {output[0]} \\
+    > {output[3]}
+[ -s {output[3]} ] || { echo "samtools_sort_stats: empty flagstat for {sample}" >&2; exit 1; }
 
-samtools idxstats {config.out_dir}/bwa/library/{sample}.Lb.sorted.bam \\
-    > {config.out_dir}/bwa/library/samtools_stats/{sample}.Lb.sorted.bam.idxstats
+samtools idxstats {output[0]} \\
+    > {output[4]}
+[ -s {output[4]} ] || { echo "samtools_sort_stats: empty idxstats for {sample}" >&2; exit 1; }
 """
 
 [rules.resources]
@@ -345,7 +358,7 @@ name = "picard_markduplicates"
 input = [
     "{config.out_dir}/bwa/merged_library/{sample}.mLb.sorted.bam",
     "{config.reference}",
-    "{config.reference}.fai",
+    "{config.fai}",
 ]
 output = [
     "{config.out_dir}/bwa/merged_library/{sample}.mLb.mkD.sorted.bam",
@@ -436,10 +449,14 @@ elif [ -n "{config.blacklist}" ]; then
     [ -s "{config.blacklist}" ] || { echo "bamtools_filter: configured blacklist BED missing/empty: {config.blacklist}" >&2; exit 1; }
     BLACKLIST="-L {config.blacklist}"
 fi
+# Upstream BAMTOOLS_FILTER ext.args gates duplicate and multi-mapper removal:
+#   params.keep_dups ? '' : '-F 0x0400'
+#   params.keep_multi_map ? '' : '-q 1'
+FILTER_ARGS="-F 0x004"
+[ "{config.keep_dups}" = "true" ] || FILTER_ARGS="$FILTER_ARGS -F 0x0400"
+[ "{config.keep_multi_map}" = "true" ] || FILTER_ARGS="$FILTER_ARGS -q 1"
 samtools view \\
-    -F 0x004 \\
-    -F 0x0400 \\
-    -q 1 \\
+    $FILTER_ARGS \\
     $BLACKLIST \\
     -b {config.out_dir}/bwa/merged_library/{sample}.mLb.mkD.sorted.bam \\
     | bamtools filter \\
@@ -496,7 +513,7 @@ input_groups = [
 ]
 input = [
     "{config.reference}",
-    "{config.reference}.fai",
+    "{config.fai}",
 ]
 output = [
     "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam",
@@ -645,6 +662,10 @@ else
     [ -n "$GSIZE" ] || { echo "macs2_callpeak: empty khmer genome-size estimate" >&2; exit 1; }
 fi
 
+# Upstream MACS2_CALLPEAK selects BAM for single-end data and BAMPE for
+# paired-end data (meta.single_end ? 'BAM' : 'BAMPE').
+FORMAT="BAM"
+[ "{config.paired}" = "true" ] && FORMAT="BAMPE"
 macs2 \\
     callpeak \\
     --keep-dup all \\
@@ -652,7 +673,7 @@ macs2 \\
     --broad \\
     --broad-cutoff {config.broad_cutoff} \\
     --gsize $GSIZE \\
-    --format BAM \\
+    --format $FORMAT \\
     --name {sample}.mLb.clN \\
     --treatment {input[0]}
 

@@ -48,7 +48,7 @@ name = "picard_collectmultiplemetrics"
 input = [
     "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam",
     "{config.reference}",
-    "{config.reference}.fai",
+    "{config.fai}",
 ]
 output = [
     "{config.out_dir}/bwa/merged_library/picard_metrics/{sample}.mLb.clN.CollectMultipleMetrics.alignment_summary_metrics",
@@ -91,9 +91,9 @@ conda = "envs/picard-samtools.yaml"
 
 [[rules]]
 name = "get_autosomes"
-input = ["{config.reference}.fai"]
+input = ["{config.fai}"]
 output = ["{config.out_dir}/genome/genome.fa.autosomes.txt"]
-description = "GET_AUTOSOMES: autosome list from the FASTA .fai (upstream GET_AUTOSOMES; output name derives from the .fai basename, here genome.fa)"
+description = "GET_AUTOSOMES: autosome list from config.fai into the fixed declared output genome.fa.autosomes.txt (upstream GET_AUTOSOMES)"
 shell = """
 set -euo pipefail
 scripts/get_autosomes.py \\

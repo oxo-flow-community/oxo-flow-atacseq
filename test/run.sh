@@ -172,5 +172,6 @@ echo "==> executed branch tests (real engine + deterministic boundary stubs)"
 # ordering, stale symlinks, failure injection/reruns, aligners, khmer,
 # prepare_reference and gunzip branches.
 OXO="$OXO" "$PYTHON" test/run_branches.py
+OXO="$OXO" "$PYTHON" test/test_audit_fixes.py
 
 echo "PASS"

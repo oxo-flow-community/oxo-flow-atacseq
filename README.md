@@ -134,6 +134,7 @@ Nothing from a gated branch runs unless its key is set, and a
 |---|---|---|
 | `paired = true` | paired-end: `pe::fastqc_pe`, `pe::trimgalore_pe`, `pe::bwa_mem_pe`, `pe::bamtools_filter_pe`, `pe::pe_name_sort_remove_orphans`, `pe::bedtools_genomecov_pe`, `pe::plotfingerprint_pe`, `pe::multiqc_pe` (8) | PE input path + BAM_SORT_STATS_ORPHANS (name sort + orphan removal) |
 | `aligner = "bowtie2"` / `"chromap"` / `"star"` | `alt::bowtie2_align` / `alt::chromap_index` + `alt::chromap_align` / `alt::star_align` (4, SE only) | BOWTIE2_ALIGN / CHROMAP_INDEX + CHROMAP_CHROMAP / STAR_ALIGN |
+| `prepare_reference = true` or `aligner = "chromap"` | `ref::config_path_guard` (preflight, no output) | canonical collision guard before `bwa_index` / `custom_getchromsizes` / `chromap_index` |
 | `prepare_reference = true` | `ref::bwa_index`, `ref::custom_getchromsizes` (2) | BWA_INDEX, CUSTOM_GETCHROMSIZES (prepare_genome) |
 | `macs_gsize = ""` | `ref::khmer_uniquekmers` (1) | KHMER_UNIQUEKMERS (prepare_genome — genome-size auto-estimate at `read_length`) |
 | `mito_name = "chrM"` or `raw_blacklist = "<bed>"` | `mito::genome_blacklist_regions` (1) | GENOME_BLACKLIST_REGIONS (mitochondrial filtering) |
@@ -154,7 +155,7 @@ one config flag. See [Known divergences](#known-divergences).
 
 **Live-tested scope**: the fleet's live evidence (the badge on this
 page) covers the default single-end `aligner=bwa` path — 15 rules,
-29 rule instances on the fixture cohort. The 37 non-default rule names
+29 rule instances on the fixture cohort. The 38 non-default rule names
 (the branches in the table above plus `merge_replicates` for the
 `_REP\d+` merged-replicate analysis) are ported and validated offline
 (`validate`, `lint`, `dry-run`, CI, and the executed stub-branch tests in
@@ -238,7 +239,12 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
   `ref::custom_getchromsizes` runs `samtools faidx` on a symlink in per-rule
   scratch and publishes to `config.fai`/`config.chrom_sizes`, so a read-only
   `reference` directory is never mutated; set `fai` to a writable path when
-  referencing a read-only FASTA. A `bwa_index_src` tarball takes precedence
+  referencing a read-only FASTA. `ref::config_path_guard` runs first (before
+  `bwa_index`, `custom_getchromsizes`, or `chromap_index` can declare/roll
+  back an output) and fails closed if canonicalized `fai`, `chrom_sizes`, or
+  `chromap_index` resolves to `config.reference` (including relative/absolute,
+  symlink, or hard-link equivalents) or if two outputs resolve to the same
+  path. A `bwa_index_src` tarball takes precedence
   over `bwa_index`: `untar_bwa_index` publishes the canonical
   `results/genome/index/bwa/index.fa.*` prefix and `bwa_mem`/`bwa_mem_pe`
   declare and read it.

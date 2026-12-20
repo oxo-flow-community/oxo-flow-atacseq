@@ -93,7 +93,7 @@ conda = "envs/picard-samtools.yaml"
 name = "get_autosomes"
 input = ["{config.fai}"]
 output = ["{config.out_dir}/genome/genome.fa.autosomes.txt"]
-description = "GET_AUTOSOMES: autosome list from the FASTA .fai (upstream GET_AUTOSOMES; output name derives from the .fai basename, here genome.fa)"
+description = "GET_AUTOSOMES: autosome list from config.fai into the fixed declared output genome.fa.autosomes.txt (upstream GET_AUTOSOMES)"
 shell = """
 set -euo pipefail
 scripts/get_autosomes.py \\

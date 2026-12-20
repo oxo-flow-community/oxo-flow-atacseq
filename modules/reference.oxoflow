@@ -25,6 +25,7 @@ output = [
     "{config.bwa_index}.pac",
     "{config.bwa_index}.sa",
 ]
+depends_on = ["ref::config_path_guard"]
 description = "BWA_INDEX: build the BWA index for config.reference at config.bwa_index (upstream BWA_INDEX)"
 shell = """
 set -euo pipefail
@@ -48,12 +49,36 @@ memory = "36G"
 conda = "envs/bwa-samtools.yaml"
 
 [[rules]]
+name = "config_path_guard"
+description = "Preflight canonical path collision guard: fail before any output rule can declare/roll back a path that resolves to config.reference or to another output (chromap_index, fai, chrom_sizes)"
+when = "config.prepare_reference || (!config.paired && config.aligner == 'chromap')"
+shell = """
+set -euo pipefail
+ARGS=(--reference "{config.reference}")
+if [ "{config.prepare_reference}" = "true" ]; then
+    ARGS+=(--fai "{config.fai}" --chrom-sizes "{config.chrom_sizes}")
+fi
+if [ "{config.paired}" != "true" ] && [ "{config.aligner}" = "chromap" ] && [ -n "{config.chromap_index}" ]; then
+    ARGS+=(--chromap-index "{config.chromap_index}")
+fi
+python3 scripts/check_path_collisions.py "${ARGS[@]}"
+"""
+
+[rules.resources]
+threads = 1
+memory = "6G"
+
+[rules.environment]
+conda = "envs/python.yaml"
+
+[[rules]]
 name = "custom_getchromsizes"
 input = ["{config.reference}"]
 output = [
     "{config.fai}",
     "{config.chrom_sizes}",
 ]
+depends_on = ["ref::config_path_guard"]
 description = "CUSTOM_GETCHROMSIZES: samtools faidx on a scratch symlink (never writes beside config.reference) + chrom sizes into config.fai/config.chrom_sizes (upstream CUSTOM_GETCHROMSIZES)"
 shell = """
 set -euo pipefail

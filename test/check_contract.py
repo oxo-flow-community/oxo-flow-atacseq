@@ -206,7 +206,7 @@ def main():
               "duplicate rule name: %s" % rule["name"])
         by_name[rule["name"]] = rule
 
-    check(len(all_rules) == 52, "expected 52 rules, found %d" % len(all_rules))
+    check(len(all_rules) == 53, "expected 53 rules, found %d" % len(all_rules))
     for name in names:
         check(bool(NAME_RE.match(name)), "rule name not snake_case: %s" % name)
     for name in DEFAULT_RULES:
@@ -249,6 +249,10 @@ def main():
             "| samtools view", '[ "{config.skip_trimming}" = "true" ]',
             'selected reads missing/empty', 'missing index file',
             "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
+        ],
+        "config_path_guard": [
+            "scripts/check_path_collisions.py", "--fai", "--chrom-sizes",
+            "--chromap-index", "config.prepare_reference",
         ],
         "chromap_index": [
             "mktemp -d", "chromap -i", "failed to publish",
@@ -352,6 +356,19 @@ def main():
         for fragment in fragments:
             check(fragment in rule["shell"],
                   "%s: missing expected guard %r" % (name, fragment))
+
+    guard_rule = by_name.get("config_path_guard", {})
+    guard_header = guard_rule.get("block", "").split("shell =")[0]
+    check(not re.search(r'(?m)^\s*output\s*=', guard_header),
+          "config_path_guard must declare no output so failure rollback cannot move colliding paths")
+    guard_when = guard_rule.get("when") or ""
+    check("config.prepare_reference" in guard_when and "config.aligner == 'chromap'" in guard_when,
+          "config_path_guard must be gated on both risky branches")
+    for name in ("bwa_index", "chromap_index", "chromap_align",
+                 "custom_getchromsizes"):
+        block = by_name.get(name, {}).get("block", "")
+        check('depends_on' in block and '"ref::config_path_guard"' in block,
+              "%s must depend on ref::config_path_guard" % name)
 
     for name in ("multiqc", "multiqc_pe"):
         if name in by_name:
@@ -676,16 +693,16 @@ def main():
               "metadata installation.engine invalid")
         check(isinstance(install.get("toolchain"), str) and
               "conda" in install.get("toolchain", "") and
-              "52 rules" in install.get("toolchain", ""),
-              "metadata installation.toolchain should mention conda and 52 rules")
+              "53 rules" in install.get("toolchain", ""),
+              "metadata installation.toolchain should mention conda and 53 rules")
         reqs = install.get("requirements")
         check(isinstance(reqs, list) and len(reqs) > 0 and
               all(isinstance(r, str) and r for r in reqs),
               "metadata installation.requirements must be non-empty strings")
 
     description = metadata.get("description", "")
-    for phrase in ("15 rules", "29 rule instances", "37 further non-default",
-                   "52 total", "live-verified"):
+    for phrase in ("15 rules", "29 rule instances", "38 further non-default",
+                   "53 total", "live-verified"):
         check(phrase in description,
               "metadata description must state %r" % phrase)
 
@@ -720,7 +737,7 @@ def main():
                         re.escape(name), readme) is not None,
               "README does not mention rule: %s" % name)
     for phrase in (
-        "15 rules", "29 rule instances", "37 non-default", "live-verified",
+        "15 rules", "29 rule instances", "38 non-default", "live-verified",
         "default path", "not part of the default live run",
         "MultiQC 1.13", "plotFingerprint.raw.txt", "compatibility shim",
     ):

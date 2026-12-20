@@ -71,6 +71,7 @@ name = "chromap_index"
 description = "CHROMAP_INDEX: build the Chromap index from config.reference at config.chromap_index (upstream CHROMAP_INDEX)"
 input = ["{config.reference}"]
 output = ["{config.chromap_index}"]
+depends_on = ["ref::config_path_guard"]
 when = "!config.paired && config.aligner == 'chromap' && config.chromap_index != ''"
 shell = """
 set -euo pipefail
@@ -87,13 +88,14 @@ if [ -s "{config.chromap_index}" ] && [ ! "{config.reference}" -nt "{config.chro
     exit 0
 fi
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/chromap_index.XXXXXX")
-cleanup_chromap_index() { rm -rf "$SCRATCH"; }
+TMP_INDEX="{config.chromap_index}.tmp.$$"
+cleanup_chromap_index() { rm -rf "$SCRATCH"; rm -f "$TMP_INDEX"; }
 trap cleanup_chromap_index EXIT
 mkdir -p "$(dirname {config.chromap_index})"
 chromap -i -t {threads} -r {config.reference} -o "$SCRATCH/genome.index"
 [ -s "$SCRATCH/genome.index" ] || { echo "chromap_index: empty index for {config.reference}" >&2; exit 1; }
-cp "$SCRATCH/genome.index" "{config.chromap_index}.tmp.$$"
-mv -f "{config.chromap_index}.tmp.$$" "{config.chromap_index}"
+cp "$SCRATCH/genome.index" "$TMP_INDEX"
+mv -f "$TMP_INDEX" "{config.chromap_index}"
 [ -s "{config.chromap_index}" ] || { echo "chromap_index: failed to publish {config.chromap_index}" >&2; exit 1; }
 """
 
@@ -114,7 +116,7 @@ input = [
     "{config.chromap_index}",
 ]
 output = ["{config.out_dir}/bwa/library/{sample}.Lb.bam"]
-depends_on = ["alt::chromap_index"]
+depends_on = ["ref::config_path_guard", "alt::chromap_index"]
 description = "CHROMAP_CHROMAP: align with Chromap using the declared chromap_index output (upstream CHROMAP_CHROMAP; config.chromap_index = index file, config.reference = FASTA; --Tn5-shift is the ATAC-seq-specific upstream default)"
 shell = """
 set -euo pipefail

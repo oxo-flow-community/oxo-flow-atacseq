@@ -367,6 +367,7 @@ def cmd_macs2(args):
     treatment = opt(rest, "--treatment", "-t")
     broad = "--broad" in rest
     gsize = opt(rest, "-g", "--gsize")
+    fmt = opt(rest, "--format", "-f")
     if not name or not treatment or not os.path.exists(treatment):
         die("macs2 callpeak: bad args %r" % args)
     if broad:
@@ -377,7 +378,8 @@ def cmd_macs2(args):
     else:
         die("macs2 callpeak: narrow mode reached (must be rejected before macs2)")
     write("%s_peaks.xls" % name, "# stub macs2 xls\nchr\tstart\tend\n")
-    record("macs2", args, "name=%s treatment=%s broad=%s gsize=%s" % (name, treatment, broad, gsize))
+    record("macs2", args, "name=%s treatment=%s broad=%s gsize=%s format=%s" % (
+        name, treatment, broad, gsize, fmt))
 
 
 def cmd_annotate_peaks(args):

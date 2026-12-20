@@ -232,6 +232,19 @@ def test_default_se():
         ann = [c for c in calls if c["tool"] == "annotatePeaks.pl"]
         check(len(ann) == 2 and all("test/fixtures/genome/genes.gtf" in c["extra"] for c in ann),
               "default HOMER should read config.gtf: %r" % ann)
+        views = [c for c in calls if c["tool"] == "samtools" and "sub=view" in c["extra"]
+                 and "mLb.mkD.sorted.bam" in c["extra"]]
+        check(len(views) == 2 and all(
+            "-F 0x0400" in " ".join(c["args"]) and "-q 1" in " ".join(c["args"])
+            for c in views),
+            "default SE bamtools_filter must exclude dups/multi-mappers: %r" % views)
+        macs = [c for c in calls if c["tool"] == "macs2"]
+        check(len(macs) == 2 and all("format=BAM" in c["extra"] for c in macs),
+              "default SE MACS2 must use --format BAM: %r" % macs)
+        for c in [x for x in calls if x["tool"] == "samtools" and "sub=sort" in x["extra"]]:
+            args = c["args"]
+            check("-T" in args and args[args.index("-T") + 1].startswith("/"),
+                  "SE samtools sort -T must be a per-rule scratch path: %r" % args)
         # numeric: flagstat 100 mapped -> scale factor 1000000/100 = 10000
         scale = sb.out("bwa", "merged_library", "bigwig", "scale", "S1.mLb.clN.scale_factor.txt")
         check(scale.exists() and scale.read_text().strip() == "10000",
@@ -375,15 +388,41 @@ def test_paired_defaults():
         pic = [c for c in calls if c["tool"] == "picard"]
         check(not any("CollectMultipleMetrics" in c["extra"] for c in pic),
               "paired default must not run SE-only Picard metrics")
-        # paired flags false for SE-only gates still keep them off and multiqc_pe runs
+        views = [c for c in calls if c["tool"] == "samtools" and "sub=view" in c["extra"]
+                 and "mLb.mkD.sorted.bam" in c["extra"]]
+        check(len(views) == 2 and all(
+            "-F 0x0400" in " ".join(c["args"]) and "-q 1" in " ".join(c["args"])
+            for c in views),
+            "default PE bamtools_filter must exclude dups/multi-mappers: %r" % views)
+        macs = [c for c in calls if c["tool"] == "macs2"]
+        check(len(macs) == 2 and all("format=BAMPE" in c["extra"] for c in macs),
+              "paired MACS2 must use --format BAMPE: %r" % macs)
+        for c in [x for x in calls if x["tool"] == "samtools" and "sub=sort" in x["extra"]]:
+            args = c["args"]
+            check("-T" in args and args[args.index("-T") + 1].startswith("/"),
+                  "PE samtools sort -T must be a per-rule scratch path: %r" % args)
+        for name in ("S1.mLb.flT.name_sorted.bam", "S1.mLb.clN.orphan_removed.bam",
+                     "S2.mLb.flT.name_sorted.bam", "S2.mLb.clN.orphan_removed.bam"):
+            check(not (sb.repo / name).exists(),
+                  "PE orphan-removal intermediate leaked into shared workdir: %s" % name)
+        # paired flags false for SE-only gates still keep them off and multiqc_pe runs;
+        # also exercise keep_dups/keep_multi_map=true through the paired filter.
+        sb.clear_calls()
         p2 = sb.run("--arg", "paired=true", "--arg", "skip_picard_metrics=false",
-                    "--arg", "skip_ataqv=false", "--rerun")
+                    "--arg", "skip_ataqv=false", "--arg", "keep_dups=true",
+                    "--arg", "keep_multi_map=true", "--rerun")
         check(p2.returncode == 0, "paired with SE-only gates off should still succeed")
         calls2 = sb.calls()
         check(not has_tool(calls2, "CollectMultipleMetrics") if False else
               not any(c["tool"] == "picard" and "CollectMultipleMetrics" in c["extra"] for c in calls2),
               "paired must never run Picard metrics")
         check(not has_tool(calls2, "ataqv"), "paired must never run ataqv")
+        views2 = [c for c in calls2 if c["tool"] == "samtools" and "sub=view" in c["extra"]
+                  and "mLb.mkD.sorted.bam" in c["extra"]]
+        check(len(views2) == 2 and all(
+            "-F 0x0400" not in " ".join(c["args"]) and "-q 1" not in " ".join(c["args"])
+            for c in views2),
+            "keep_dups/keep_multi_map=true must omit PE exclusion flags: %r" % views2)
     finally:
         sb.cleanup()
 
@@ -395,6 +434,7 @@ def test_extras_se():
             "skip_preseq=false", "skip_picard_metrics=false", "skip_ataqv=false",
             "skip_igv=false", "skip_consensus_peaks=false", "skip_peak_qc=false",
             "skip_deseq2_qc=false", "multiqc_custom_peaks=true",
+            "keep_dups=true", "keep_multi_map=true",
         ]
         p = sb.run(*[x for a in args for x in ("--arg", a)], "--rerun")
         check(p.returncode == 0, "SE all-extras run should succeed")
@@ -434,6 +474,12 @@ def test_extras_se():
         for f in expected:
             check(f.exists() and f.stat().st_size > 0, "SE extras missing output: %s" % f)
         calls = sb.calls()
+        views = [c for c in calls if c["tool"] == "samtools" and "sub=view" in c["extra"]
+                 and "mLb.mkD.sorted.bam" in c["extra"]]
+        check(len(views) == 2 and all(
+            "-F 0x0400" not in " ".join(c["args"]) and "-q 1" not in " ".join(c["args"])
+            for c in views),
+            "keep_dups/keep_multi_map=true must omit SE exclusion flags: %r" % views)
         check(has_tool(calls, "preseq"), "preseq branch not executed")
         check(any(c["tool"] == "picard" and "CollectMultipleMetrics" in c["extra"]
                   for c in calls), "Picard CollectMultipleMetrics branch not executed")
@@ -1022,9 +1068,26 @@ def test_branch_extras():
             check(not has_tool(calls, "bwa", "sub=mem"), "%s: bwa_mem ran" % aligner)
             if aligner == "chromap":
                 cp = [c for c in calls if c["tool"] == "chromap"]
-                check(any("sub=index" in c["extra"] for c in cp) and
-                      any("reads=results/trimgalore/S1_trimmed.fq.gz" in c["extra"] for c in cp),
-                      "chromap branch wrong: %r" % cp)
+                idx_calls = [c for c in cp if "sub=index" in c["extra"]]
+                align_calls = [c for c in cp if "sub=index" not in c["extra"]]
+                check(len(idx_calls) == 1 and
+                      "test/fixtures/genome/genome.fa" in " ".join(idx_calls[0]["args"]) and
+                      (sb.repo / "refs" / "chromap" / "idx").stat().st_size > 0,
+                      "chromap index must be built exactly once by alt::chromap_index: %r" % cp)
+                check(len(align_calls) == 2 and any(
+                    "reads=results/trimgalore/S1_trimmed.fq.gz" in c["extra"]
+                    for c in align_calls),
+                      "chromap align calls wrong: %r" % cp)
+                check(not (sb.repo / "S1.sam").exists() and
+                      not (sb.repo / "S2.sam").exists(),
+                      "chromap alignment leaked SAM into shared workdir")
+                pplan, dplan = sb.dry_run_json("--rerun", "--arg", "aligner=chromap",
+                                               "--arg", "chromap_index=refs/chromap/idx")
+                pnames = [p["name"] for p in dplan.get("plan", [])]
+                check(pnames.count("alt::chromap_index") == 1,
+                      "chromap_index must be a single declared rule: %r" % pnames)
+                check(plan_by_name(dplan).get("alt::chromap_index", {}).get("status") == "run",
+                      "alt::chromap_index must run for aligner=chromap")
             else:
                 st = [c for c in calls if c["tool"] == "STAR"]
                 check(len(st) == 2 and all("reads=results/trimgalore/S1_trimmed.fq.gz" in c["extra"]
@@ -1064,6 +1127,10 @@ def test_branch_extras():
                   "bwa_index output missing: %s" % ext)
         sizes = (sb.repo / "refs" / "built" / "genome.sizes").read_text().splitlines()
         check(sizes[:1] == ["chr1\t200000"], "chrom sizes wrong: %r" % sizes[:2])
+        faidx = [c for c in sb.calls() if c["tool"] == "samtools" and "sub=faidx" in c["extra"]]
+        check(len(faidx) == 1 and "custom_getchromsizes" in faidx[0]["extra"] and
+              "target=test/fixtures/genome/genome.fa" not in faidx[0]["extra"],
+              "samtools faidx must run on a scratch symlink, not beside input: %r" % faidx)
         bwa = [c for c in sb.calls() if c["tool"] == "bwa" and "sub=mem" in c["extra"]]
         check(len(bwa) == 2 and all("index=refs/built/genome.fa" in c["extra"] for c in bwa),
               "bwa_mem should use built prefix: %r" % bwa)

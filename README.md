@@ -67,12 +67,13 @@ cd oxo-flow-atacseq
 
 | config key | file |
 |---|---|
-| `reference` | genome FASTA (with `.fai` beside it) |
+| `reference` | genome FASTA (read-only input is supported) |
+| `fai` | FASTA `.fai` index consumed by Picard/ataqv (default: beside the fixture FASTA; set a writable path when `reference` is read-only — `ref::custom_getchromsizes` writes here, never beside the input) |
 | `bwa_index` | BWA index prefix (`<prefix>.amb/.ann/.bwt/.pac/.sa`) |
 | `chrom_sizes` | chrom sizes file (e.g. `<genome>.sizes`) |
 | `gtf` / `gene_bed` / `tss_bed` | annotation for HOMER / deepTools |
 | `blacklist` | optional include-regions BED (upstream ENCODE blacklist + chrM complement) — empty disables `-L` filtering |
-| `bowtie2_index` / `chromap_index` / `star_index` | index files for the alternative aligners (only when `aligner` is set to them) |
+| `bowtie2_index` / `chromap_index` / `star_index` | index files for the alternative aligners (only when `aligner` is set to them); `chromap_index` is produced once by `alt::chromap_index` from `reference` (or reused when an existing index is at least as new as the reference) |
 
 > The port does **not** auto-do what upstream `prepare_genome` does on the default config: reference/annotation files must be pre-built **uncompressed** GTF/BED/FASTA and **unpacked** index files. The convenience branches are available when you need them — set `gtf` to a `.gz` source? Leave it canonical and point `gtf_src` at the archive. The khmer genome-size estimate is on independently: set `macs_gsize = ""` to auto-estimate from the FASTA at `read_length` (default `2.7e9` = GRCh37/38 @ 50 bp — see Fidelity).
 >
@@ -132,7 +133,7 @@ Nothing from a gated branch runs unless its key is set, and a
 | config key(s) | branch (rules) | upstream equivalent |
 |---|---|---|
 | `paired = true` | paired-end: `pe::fastqc_pe`, `pe::trimgalore_pe`, `pe::bwa_mem_pe`, `pe::bamtools_filter_pe`, `pe::pe_name_sort_remove_orphans`, `pe::bedtools_genomecov_pe`, `pe::plotfingerprint_pe`, `pe::multiqc_pe` (8) | PE input path + BAM_SORT_STATS_ORPHANS (name sort + orphan removal) |
-| `aligner = "bowtie2"` / `"chromap"` / `"star"` | `alt::bowtie2_align` / `alt::chromap_align` / `alt::star_align` (3, SE only) | BOWTIE2_ALIGN / CHROMAP_CHROMAP / STAR_ALIGN |
+| `aligner = "bowtie2"` / `"chromap"` / `"star"` | `alt::bowtie2_align` / `alt::chromap_index` + `alt::chromap_align` / `alt::star_align` (4, SE only) | BOWTIE2_ALIGN / CHROMAP_INDEX + CHROMAP_CHROMAP / STAR_ALIGN |
 | `prepare_reference = true` | `ref::bwa_index`, `ref::custom_getchromsizes` (2) | BWA_INDEX, CUSTOM_GETCHROMSIZES (prepare_genome) |
 | `macs_gsize = ""` | `ref::khmer_uniquekmers` (1) | KHMER_UNIQUEKMERS (prepare_genome — genome-size auto-estimate at `read_length`) |
 | `mito_name = "chrM"` or `raw_blacklist = "<bed>"` | `mito::genome_blacklist_regions` (1) | GENOME_BLACKLIST_REGIONS (mitochondrial filtering) |
@@ -153,7 +154,7 @@ one config flag. See [Known divergences](#known-divergences).
 
 **Live-tested scope**: the fleet's live evidence (the badge on this
 page) covers the default single-end `aligner=bwa` path — 15 rules,
-29 rule instances on the fixture cohort. The 36 non-default rule names
+29 rule instances on the fixture cohort. The 37 non-default rule names
 (the branches in the table above plus `merge_replicates` for the
 `_REP\d+` merged-replicate analysis) are ported and validated offline
 (`validate`, `lint`, `dry-run`, CI, and the executed stub-branch tests in
@@ -185,13 +186,14 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | FASTQ_FASTQC_UMITOOLS_TRIMGALORE (UMITOOLS_EXTRACT) | — | — | **not ported** — dead code at 2.1.2: the workflow hardcodes `with_umi=false`, the branch can never fire |
 | BWA_MEM | `bwa_mem` / `pe::bwa_mem_pe` | bwa 0.7.17, samtools 1.16.1 | `-M -R '@RG...'` with expanded `SM` (strips `_T[0-9]*` suffix in both SE/PE), secondary-alignment filter `-F 0x0100`; `envs/bwa-samtools.yaml`; trimmed/raw and prebuilt/tar index selection |
 | BOWTIE2_ALIGN | `alt::bowtie2_align` | bowtie2 2.4.5, samtools 1.16.1 | `bowtie2 -x/-U --threads` with read-group flags → SAM→BAM filter; when `aligner = "bowtie2"` |
-| CHROMAP_CHROMAP | `alt::chromap_align` | chromap 0.2.3, samtools 1.16.1 | `-l 2000 --Tn5-shift --low-mem`, inline index build when missing; when `aligner = "chromap"` |
+| CHROMAP_INDEX | `alt::chromap_index` | chromap 0.2.3 | declared single index builder from `config.reference` into `config.chromap_index` (reuses an existing index at least as new as the reference; builds in per-rule scratch and publishes atomically); when `aligner = "chromap"` |
+| CHROMAP_CHROMAP | `alt::chromap_align` | chromap 0.2.3, samtools 1.16.1 | `-l 2000 --Tn5-shift --low-mem`; consumes the declared `config.chromap_index` output from `alt::chromap_index` and stages `{sample}.sam` in per-rule scratch; when `aligner = "chromap"` |
 | STAR_ALIGN | `alt::star_align` | star 2.6.1d | identical (EndToEnd, `--alignIntronMax 1`, unsorted BAM); when `aligner = "star"` |
 | BAM_SORT_STATS_SAMTOOLS (SAMTOOLS_SORT + SAMTOOLS_INDEX + SAMTOOLS_STATS + SAMTOOLS_FLAGSTAT + SAMTOOLS_IDXSTATS) | `samtools_sort_stats` / `pe::pe_name_sort_remove_orphans` | samtools 1.17 | identical commands, folded into one rule (same env); PE adds name sort → `bampe_rm_orphan.py --only_fr_pairs` → coordinate sort (upstream BAM_SORT_STATS_ORPHANS) |
 | PICARD_MERGESAMFILES_LIBRARY | `picard_mergesamfiles` / `pe::bwa_mem_pe` | picard 3.0.0 | upstream symlink branch for single-library samples replicated; multi-library merge (actual MergeSamFiles) not expressible — no library source in oxo-flow |
 | BAM_MARKDUPLICATES_PICARD (PICARD_MARKDUPLICATES + SAMTOOLS_INDEX + SAMTOOLS_STATS + SAMTOOLS_FLAGSTAT + SAMTOOLS_IDXSTATS) | `picard_markduplicates` | picard 3.0.0, samtools 1.17 | identical commands (`--ASSUME_SORTED --REMOVE_DUPLICATES false`, `XMX` heap sizing); combined conda env |
-| BAMTOOLS_FILTER + SAMTOOLS_INDEX + BAM_STATS_SAMTOOLS (SAMTOOLS_STATS + SAMTOOLS_FLAGSTAT + SAMTOOLS_IDXSTATS) | `bamtools_filter` / `pe::bamtools_filter_pe` | bamtools 2.5.2, samtools 1.17 | identical (`-F 0x004 -F 0x0400 -q 1`, optional `-L blacklist`, `assets/bamtools_filter_{se,pe}.json`); PE adds `-f 0x001 -F 0x0008` |
-| MACS2_CALLPEAK | `macs2_callpeak` | macs2 2.2.7.1 | identical (`--keep-dup all --nomodel --broad --broad-cutoff 0.1`, `gsize` from config, `--format BAM`) |
+| BAMTOOLS_FILTER + SAMTOOLS_INDEX + BAM_STATS_SAMTOOLS (SAMTOOLS_STATS + SAMTOOLS_FLAGSTAT + SAMTOOLS_IDXSTATS) | `bamtools_filter` / `pe::bamtools_filter_pe` | bamtools 2.5.2, samtools 1.17 | identical (`-F 0x004`, conditional `-F 0x0400` when `keep_dups=false`, `-q 1` when `keep_multi_map=false`, optional `-L blacklist`, `assets/bamtools_filter_{se,pe}.json`); PE adds `-f 0x001 -F 0x0008` |
+| MACS2_CALLPEAK | `macs2_callpeak` | macs2 2.2.7.1 | identical (`--keep-dup all --nomodel --broad --broad-cutoff 0.1`, `gsize` from config, `--format BAM` for single-end / `--format BAMPE` for paired-end per upstream `meta.single_end ? 'BAM' : 'BAMPE'`) |
 | HOMER_ANNOTATEPEAKS | `homer_annotatepeaks` / `homer_annotatepeaks_gff` / `cons::homer_annotatepeaks_consensus` / `cons::homer_annotatepeaks_consensus_gff` | homer 4.11 | identical (`-gid -gtf`); complementary GTF vs GFFREAD-derived `ref.gtf` twins; consensus variants annotate the consensus BED, when `skip_consensus_peaks = false` |
 | FRIP_SCORE | `frip_score` | bedtools 2.30.0, samtools 1.17 | identical (intersectBed `-f 0.20`, flagstat `mapped` fraction) |
 | BEDTOOLS_GENOMECOV | `bedtools_genomecov` / `pe::bedtools_genomecov_pe` | bedtools 2.30.0 | identical (`-bg -scale 1e6/reads -fs fragment_size`, sort); PE uses `-pc` instead of `-fs` (upstream) |
@@ -200,7 +202,7 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | MERGED_LIBRARY_DEEPTOOLS_PLOTFINGERPRINT | `plotfingerprint` / `pe::plotfingerprint_pe` | deeptools 3.5.1 | identical (`--extendReads fragment_size`); PE omits `--extendReads` (upstream); MultiQC 1.13 parses both raw-counts and qcmetrics outputs (narrowed search pattern, see Known divergences) |
 | MULTIQC | `multiqc` / `pe::multiqc_pe` | multiqc 1.13 | upstream mechanism replicated: `multiqc_config.yml` staged in cwd, `multiqc -f .`; config `path_filters` adapted to this port's `results/` layout; PE adds the PE fastqc/trimgalore patterns |
 | BWA_INDEX | `ref::bwa_index` | bwa 0.7.17 | identical (`bwa index -p`); when `prepare_reference = true` (default false — port takes pre-built indexes) |
-| CUSTOM_GETCHROMSIZES / CUSTOM_GENOME_FASTA_INDEX (prepare_genome) | `ref::custom_getchromsizes` | samtools 1.17 (envs/samtools.yaml pin) | `samtools faidx` + `cut -f 1,2` into `config.chrom_sizes`; when `prepare_reference = true` |
+| CUSTOM_GETCHROMSIZES / CUSTOM_GENOME_FASTA_INDEX (prepare_genome) | `ref::custom_getchromsizes` | samtools 1.17 (envs/samtools.yaml pin) | `samtools faidx` on a scratch symlink to `config.reference` (never writes beside a read-only reference), `cut -f 1,2` into `config.fai` and `config.chrom_sizes`; when `prepare_reference = true` |
 | GENOME_BLACKLIST_REGIONS (mitochondrial filtering) | `mito::genome_blacklist_regions` | bedtools 2.30.0 | sortBed/complementBed over `config.raw_blacklist`, then optional chrM drop (`config.mito_name`, `keep_mito`); when `mito_name`/`raw_blacklist` set; consumed via `-L` by `bamtools_filter` |
 | PRESEQ_LCEXTRAP | `qce::preseq_lcextrap` | preseq 3.1.2 | identical (`-verbose -bam -seed 1`; `-pe` when paired); when `skip_preseq = false` |
 | PICARD_COLLECTMULTIPLEMETRICS | `qce::picard_collectmultiplemetrics` | picard 3.0.0 | identical (5 metrics + PDFs into `picard_metrics/{,pdf}/`); when `skip_picard_metrics = false` |
@@ -229,13 +231,17 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
   the fleet's live-verified run covers only this 15-rule default path.
 - **Reference inputs**: upstream builds/derives the reference from
   `--genome` (iGenomes) at runtime; this port consumes pre-built files
-  (`reference`, `bwa_index` prefix, `gtf`, `gene_bed`, `tss_bed`,
+  (`reference`, `fai`, `bwa_index` prefix, `gtf`, `gene_bed`, `tss_bed`,
   `chrom_sizes`, optional `blacklist`). `prepare_reference = true` instead
-  generates the BWA index and chrom sizes from the FASTA (the fixture
-  already ships them, so the rules report up-to-date there). A
-  `bwa_index_src` tarball takes precedence over `bwa_index`: `untar_bwa_index`
-  publishes the canonical `results/genome/index/bwa/index.fa.*` prefix and
-  `bwa_mem`/`bwa_mem_pe` declare and read it.
+  generates the BWA index, FASTA `.fai` and chrom sizes from the FASTA (the
+  fixture already ships them, so the rules report up-to-date there).
+  `ref::custom_getchromsizes` runs `samtools faidx` on a symlink in per-rule
+  scratch and publishes to `config.fai`/`config.chrom_sizes`, so a read-only
+  `reference` directory is never mutated; set `fai` to a writable path when
+  referencing a read-only FASTA. A `bwa_index_src` tarball takes precedence
+  over `bwa_index`: `untar_bwa_index` publishes the canonical
+  `results/genome/index/bwa/index.fa.*` prefix and `bwa_mem`/`bwa_mem_pe`
+  declare and read it.
 - **ataqv and Picard metrics are SE-only**: both rules consume the
   single-end filtered `mLb.clN` BAM; the paired-end variants (over the
   `mLb.flT` orphan-removed BAM) are not ported — with `paired=true` the
@@ -244,6 +250,11 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
   `!config.paired`): the paired branch is bwa-only, matching upstream's
   paired alignment options. Misconfigurations (e.g. `paired=true` with
   `aligner="star"`) surface as validation warnings via missing inputs.
+  For Chromap, `alt::chromap_index` is a declared single-instance producer of
+  `config.chromap_index` (input `config.reference`); `alt::chromap_align`
+  declares that index as an input and stages `{sample}.sam` in per-rule
+  scratch, so per-sample alignment instances never race to build or mutate the
+  index or share a SAM path.
 - **BWA read group**: both `bwa_mem` and `bwa_mem_pe` build the read group
   with `SM` expanded (a trailing `_T[0-9]*` suffix is stripped from the
   sample) via a double-quoted `RG` variable
@@ -263,7 +274,14 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
   `skip_*` combination stays DAG-satisfiable.
 - **Mitochondrial/blacklist filter ordering**: `bamtools_filter` and
   `bamtools_filter_pe` depend on `mito::genome_blacklist_regions` and fail
-  closed if the configured `-L` BED is missing or empty.
+  closed if the configured `-L` BED is missing or empty. Duplicate and
+  multi-mapper filtering follow the upstream `keep_dups` / `keep_multi_map`
+  toggles (`-F 0x0400` / `-q 1` are omitted when the corresponding flag is
+  true) in both SE and PE branches.
+- **Per-rule scratch for sort/orphan steps**: `samtools_sort_stats` and
+  `pe::pe_name_sort_remove_orphans` use `mktemp -d` scratch directories for
+  `samtools sort -T` and name-sort/orphan intermediates, clear declared
+  outputs before running, and fail closed when any declared output is empty.
 - **Broad peaks only (`narrow_peak` rejected)**: `macs2_callpeak` and every
   downstream consumer are broadPeak-only. `narrow_peak = true` is rejected
   fail-closed by the `macs2_callpeak` shell with a clear error (no silent
@@ -454,7 +472,11 @@ twins, `narrow_peak` rejection, mito/blacklist ordering, stale-symlink
 retargeting, failure injection, recovery and stale-output reruns, alternative
 aligners, khmer, prepare_reference and gunzip branches. Stubs validate their
 selected inputs, write the declared outputs, and log the invocation for
-structural/numeric assertions. See `test/run.sh` for details.
+structural/numeric assertions. `test/test_audit_fixes.py` adds the executed
+audit-fix checks (read-only reference staging, MACS2 BAM/BAMPE, keep_dups /
+keep_multi_map flags, declared Chromap index, per-rule sort/orphan scratch)
+and old-logic mutation cases that restore the pre-fix shell behavior and
+confirm the new assertions reject it. See `test/run.sh` for details.
 
 ## License
 

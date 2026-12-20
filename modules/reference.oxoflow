@@ -51,15 +51,31 @@ conda = "envs/bwa-samtools.yaml"
 name = "custom_getchromsizes"
 input = ["{config.reference}"]
 output = [
-    "{config.reference}.fai",
+    "{config.fai}",
     "{config.chrom_sizes}",
 ]
-description = "CUSTOM_GETCHROMSIZES: samtools faidx + chrom sizes from config.reference (upstream CUSTOM_GETCHROMSIZES; point config.chrom_sizes at the generated file)"
+description = "CUSTOM_GETCHROMSIZES: samtools faidx on a scratch symlink (never writes beside config.reference) + chrom sizes into config.fai/config.chrom_sizes (upstream CUSTOM_GETCHROMSIZES)"
 shell = """
 set -euo pipefail
-samtools faidx {config.reference}
-mkdir -p $(dirname {config.chrom_sizes})
-cut -f 1,2 {config.reference}.fai > {config.chrom_sizes}
+case "{config.reference}" in
+    /*) REF="{config.reference}" ;;
+    *)  REF="$PWD/{config.reference}" ;;
+esac
+[ -s "$REF" ] || { echo "custom_getchromsizes: reference FASTA missing/empty: $REF" >&2; exit 1; }
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/custom_getchromsizes.XXXXXX")
+cleanup_getchromsizes() { rm -rf "$SCRATCH"; }
+trap cleanup_getchromsizes EXIT
+# Stage a symlink in per-rule scratch: samtools faidx writes the .fai beside
+# the symlink in scratch, so a read-only reference directory is never touched.
+ln -s "$REF" "$SCRATCH/genome.fa"
+samtools faidx "$SCRATCH/genome.fa"
+[ -s "$SCRATCH/genome.fa.fai" ] || { echo "custom_getchromsizes: samtools faidx produced no .fai" >&2; exit 1; }
+cut -f 1,2 "$SCRATCH/genome.fa.fai" > "$SCRATCH/chrom.sizes"
+[ -s "$SCRATCH/chrom.sizes" ] || { echo "custom_getchromsizes: empty chrom sizes" >&2; exit 1; }
+mkdir -p "$(dirname {config.fai})" "$(dirname {config.chrom_sizes})"
+rm -f {config.fai} {config.chrom_sizes}
+mv "$SCRATCH/genome.fa.fai" {config.fai}
+mv "$SCRATCH/chrom.sizes" {config.chrom_sizes}
 """
 when = "config.prepare_reference"
 

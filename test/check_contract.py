@@ -206,7 +206,7 @@ def main():
               "duplicate rule name: %s" % rule["name"])
         by_name[rule["name"]] = rule
 
-    check(len(all_rules) == 51, "expected 51 rules, found %d" % len(all_rules))
+    check(len(all_rules) == 52, "expected 52 rules, found %d" % len(all_rules))
     for name in names:
         check(bool(NAME_RE.match(name)), "rule name not snake_case: %s" % name)
     for name in DEFAULT_RULES:
@@ -237,10 +237,12 @@ def main():
         ],
         "bamtools_filter": [
             "| bamtools filter", 'include-regions BED missing/empty',
+            'config.keep_dups', 'config.keep_multi_map',
             "[ -s {config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam ]",
         ],
         "bamtools_filter_pe": [
             "| bamtools filter", 'include-regions BED missing/empty',
+            'config.keep_dups', 'config.keep_multi_map',
             "[ -s {config.out_dir}/bwa/merged_library/{sample}.mLb.flT.sorted.bam ]",
         ],
         "bowtie2_align": [
@@ -248,9 +250,14 @@ def main():
             'selected reads missing/empty', 'missing index file',
             "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
         ],
+        "chromap_index": [
+            "mktemp -d", "chromap -i", "failed to publish",
+            "chromap_index must differ from reference",
+        ],
         "chromap_align": [
             '[ "{config.skip_trimming}" = "true" ]', 'selected reads missing/empty',
-            '[ -n "{config.chromap_index}" ]', 'chromap index not produced',
+            '[ -n "{config.chromap_index}" ]', 'chromap index missing/empty',
+            "mktemp -d", "alt::chromap_index",
             "[ -s {config.out_dir}/bwa/library/{sample}.Lb.bam ]",
         ],
         "star_align": [
@@ -260,12 +267,26 @@ def main():
         ],
         "macs2_callpeak": [
             'narrow_peak=true is not supported', 'missing khmer genome-size estimate',
-            "--broad", "--broad-cutoff",
+            "--broad", "--broad-cutoff", 'FORMAT="BAM"', 'FORMAT="BAMPE"',
+            "--format $FORMAT",
         ],
         "macs2_consensus": [
             "PEAK_FILES=$(printf", "{input} | sort",
             "requires >= 2 sample peak files",
             "peak file missing/empty", "boolean matrix not produced",
+        ],
+        "samtools_sort_stats": [
+            "mktemp -d", 'rm -f {output[0]}', '-T "$SCRATCH/sort"',
+            "empty sorted BAM", "empty stats", "empty flagstat", "empty idxstats",
+        ],
+        "pe_name_sort_remove_orphans": [
+            "mktemp -d", 'rm -f {output[0]}', '-T "$SCRATCH/name_sort"',
+            '-T "$SCRATCH/coord_sort"', "empty name-sorted BAM",
+            "empty orphan-removed BAM", "empty stats", "empty flagstat", "empty idxstats",
+        ],
+        "custom_getchromsizes": [
+            "mktemp -d", 'ln -s "$REF" "$SCRATCH/genome.fa"',
+            'samtools faidx "$SCRATCH/genome.fa"', "empty chrom sizes",
         ],
         "subread_featurecounts": [
             "for path in {input}", "expected $EXPECTED sample BAMs",
@@ -553,7 +574,7 @@ def main():
         "paired": False, "aligner": "bwa", "skip_peak_annotation": False,
         "skip_merge_replicates": False, "merged_samples": "",
         "multiqc_custom_peaks": False, "prepare_reference": False,
-        "macs_gsize": "2.7e9",
+        "macs_gsize": "2.7e9", "fai": "test/fixtures/genome/genome.fa.fai",
     }
     for key, value in expect_config.items():
         check(key in config, "config key missing: %s" % key)
@@ -655,16 +676,16 @@ def main():
               "metadata installation.engine invalid")
         check(isinstance(install.get("toolchain"), str) and
               "conda" in install.get("toolchain", "") and
-              "51 rules" in install.get("toolchain", ""),
-              "metadata installation.toolchain should mention conda and 51 rules")
+              "52 rules" in install.get("toolchain", ""),
+              "metadata installation.toolchain should mention conda and 52 rules")
         reqs = install.get("requirements")
         check(isinstance(reqs, list) and len(reqs) > 0 and
               all(isinstance(r, str) and r for r in reqs),
               "metadata installation.requirements must be non-empty strings")
 
     description = metadata.get("description", "")
-    for phrase in ("15 rules", "29 rule instances", "36 further non-default",
-                   "51 total", "live-verified"):
+    for phrase in ("15 rules", "29 rule instances", "37 further non-default",
+                   "52 total", "live-verified"):
         check(phrase in description,
               "metadata description must state %r" % phrase)
 
@@ -699,7 +720,7 @@ def main():
                         re.escape(name), readme) is not None,
               "README does not mention rule: %s" % name)
     for phrase in (
-        "15 rules", "29 rule instances", "36 non-default", "live-verified",
+        "15 rules", "29 rule instances", "37 non-default", "live-verified",
         "default path", "not part of the default live run",
         "MultiQC 1.13", "plotFingerprint.raw.txt", "compatibility shim",
     ):

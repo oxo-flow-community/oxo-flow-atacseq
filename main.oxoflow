@@ -673,6 +673,11 @@ fi
 # paired-end data (meta.single_end ? 'BAM' : 'BAMPE').
 FORMAT="BAM"
 [ "{config.paired}" = "true" ] && FORMAT="BAMPE"
+# Clear stale declared outputs before the tool so a failed/rerun call never
+# leaves old peaks looking like fresh results (and rollback assertions hold).
+rm -f {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak \\
+      {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.gappedPeak \\
+      {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.xls
 macs2 \\
     callpeak \\
     --keep-dup all \\

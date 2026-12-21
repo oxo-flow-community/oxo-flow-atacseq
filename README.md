@@ -36,7 +36,7 @@ covered offline by `validate`, `lint`, `dry-run` and CI.
 
 ### 1. Install oxo-flow
 
-Requires **oxo-flow >= 0.36.1** (tested floor; validated on 0.36.1+b6702d36). The port uses `optional = "any"` alternative inputs, `input_groups`, and `expand_inputs`/when-gated planning behavior; older engines are unsupported. Recommended — prebuilt release binary:
+Requires **oxo-flow >= 0.36.1** (tested floor; validated on 0.38.0, CI-pinned; originally validated on 0.36.1+b6702d36). The port uses `optional = "any"` alternative inputs, `input_groups`, and `expand_inputs`/when-gated planning behavior; older engines are unsupported. Recommended — prebuilt release binary:
 
 ```bash
 curl -fL -o oxo-flow.tar.gz \
@@ -191,12 +191,12 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | CHROMAP_CHROMAP | `alt::chromap_align` | chromap 0.2.3, samtools 1.16.1 | `-l 2000 --Tn5-shift --low-mem`; consumes the declared `config.chromap_index` output from `alt::chromap_index` and stages `{sample}.sam` in per-rule scratch; when `aligner = "chromap"` |
 | STAR_ALIGN | `alt::star_align` | star 2.6.1d | identical (EndToEnd, `--alignIntronMax 1`, unsorted BAM); when `aligner = "star"` |
 | BAM_SORT_STATS_SAMTOOLS (SAMTOOLS_SORT + SAMTOOLS_INDEX + SAMTOOLS_STATS + SAMTOOLS_FLAGSTAT + SAMTOOLS_IDXSTATS) | `samtools_sort_stats` / `pe::pe_name_sort_remove_orphans` | samtools 1.17 | identical commands, folded into one rule (same env); PE adds name sort → `bampe_rm_orphan.py --only_fr_pairs` → coordinate sort (upstream BAM_SORT_STATS_ORPHANS) |
-| PICARD_MERGESAMFILES_LIBRARY | `picard_mergesamfiles` / `pe::bwa_mem_pe` | picard 3.0.0 | upstream symlink branch for single-library samples replicated; multi-library merge (actual MergeSamFiles) not expressible — no library source in oxo-flow |
+| PICARD_MERGESAMFILES_LIBRARY | `picard_mergesamfiles` / `pe::bwa_mem_pe` | picard 3.0.0 | upstream symlink branch for single-library samples replicated; absolute-safe source resolution so an absolute `config.out_dir` links to the real path (not `$PWD/$abs`); multi-library merge (actual MergeSamFiles) not expressible — no library source in oxo-flow |
 | BAM_MARKDUPLICATES_PICARD (PICARD_MARKDUPLICATES + SAMTOOLS_INDEX + SAMTOOLS_STATS + SAMTOOLS_FLAGSTAT + SAMTOOLS_IDXSTATS) | `picard_markduplicates` | picard 3.0.0, samtools 1.17 | identical commands (`--ASSUME_SORTED --REMOVE_DUPLICATES false`, `XMX` heap sizing); combined conda env |
 | BAMTOOLS_FILTER + SAMTOOLS_INDEX + BAM_STATS_SAMTOOLS (SAMTOOLS_STATS + SAMTOOLS_FLAGSTAT + SAMTOOLS_IDXSTATS) | `bamtools_filter` / `pe::bamtools_filter_pe` | bamtools 2.5.2, samtools 1.17 | identical (`-F 0x004`, conditional `-F 0x0400` when `keep_dups=false`, `-q 1` when `keep_multi_map=false`, optional `-L blacklist`, `assets/bamtools_filter_{se,pe}.json`); PE adds `-f 0x001 -F 0x0008` |
 | MACS2_CALLPEAK | `macs2_callpeak` | macs2 2.2.7.1 | identical (`--keep-dup all --nomodel --broad --broad-cutoff 0.1`, `gsize` from config, `--format BAM` for single-end / `--format BAMPE` for paired-end per upstream `meta.single_end ? 'BAM' : 'BAMPE'`) |
 | HOMER_ANNOTATEPEAKS | `homer_annotatepeaks` / `homer_annotatepeaks_gff` / `cons::homer_annotatepeaks_consensus` / `cons::homer_annotatepeaks_consensus_gff` | homer 4.11 | identical (`-gid -gtf`); complementary GTF vs GFFREAD-derived `ref.gtf` twins; consensus variants annotate the consensus BED, when `skip_consensus_peaks = false` |
-| FRIP_SCORE | `frip_score` | bedtools 2.30.0, samtools 1.17 | identical (intersectBed `-f 0.20`, flagstat `mapped` fraction) |
+| FRIP_SCORE | `frip_score` | bedtools 2.30.0, samtools 1.17 | identical (intersectBed `-f 0.20`, flagstat `mapped` fraction); flagstat staged in per-rule scratch (no undeclared sidecar beside the input BAM), numeric mapped-count validation |
 | BEDTOOLS_GENOMECOV | `bedtools_genomecov` / `pe::bedtools_genomecov_pe` | bedtools 2.30.0 | identical (`-bg -scale 1e6/reads -fs fragment_size`, sort); PE uses `-pc` instead of `-fs` (upstream) |
 | UCSC_BEDGRAPHTOBIGWIG | `ucsc_bedgraphtobigwig` | ucsc-bedgraphtobigwig 445 | identical |
 | BIGWIG_PLOT_DEEPTOOLS (COMPUTEMATRIX scale-regions + reference-point, PLOTPROFILE, PLOTHEATMAP) | `deeptools_plots` | deeptools 3.5.1 | identical args (regionBodyLength 1000, ±3000, `--missingDataAsZero --skipZeros --smartLabels`) |
@@ -207,7 +207,7 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | GENOME_BLACKLIST_REGIONS (mitochondrial filtering) | `mito::genome_blacklist_regions` | bedtools 2.30.0 | sortBed/complementBed over `config.raw_blacklist`, then optional chrM drop (`config.mito_name`, `keep_mito`); when `mito_name`/`raw_blacklist` set; consumed via `-L` by `bamtools_filter` |
 | PRESEQ_LCEXTRAP | `qce::preseq_lcextrap` | preseq 3.1.2 | identical (`-verbose -bam -seed 1`; `-pe` when paired); when `skip_preseq = false` |
 | PICARD_COLLECTMULTIPLEMETRICS | `qce::picard_collectmultiplemetrics` | picard 3.0.0 | identical (5 metrics + PDFs into `picard_metrics/{,pdf}/`); when `skip_picard_metrics = false` |
-| GET_AUTOSOMES + ATAQV_ATAQV + ATAQV_MKARV | `qce::get_autosomes`, `qce::ataqv`, `qce::mkarv` | python 3.8.3, ataqv 1.3.1 | identical commands (`--ignore-read-groups`, mitochondrial-reference-name when `mito_name`; mkarv HTML index); when `skip_ataqv = false` |
+| GET_AUTOSOMES + ATAQV_ATAQV + ATAQV_MKARV | `qce::get_autosomes`, `qce::ataqv`, `qce::mkarv` | python 3.8.3, ataqv 1.3.1 | identical commands (`--ignore-read-groups`, mitochondrial-reference-name when `mito_name`; mkarv HTML index with absolute-safe json links for absolute `out_dir`); when `skip_ataqv = false` |
 | PLOT_MACS2_QC / PLOT_HOMER_ANNOTATEPEAKS | `qce::plot_macs2_qc` / `qce::plot_homer_annotatepeaks` | `envs/r-macs2-qc.yaml` | scripts copied verbatim from upstream `bin/`; when `skip_peak_qc = false` |
 | MULTIQC_CUSTOM_PEAKS | `qce::multiqc_custom_peaks` | multiqc headers | identical count/FRiP TSVs (`assets/multiqc/` headers copied verbatim); when `multiqc_custom_peaks = true` (port-only switch; upstream always emits) |
 | IGV | `qce::igv` | python 3.8.3 | `igv_files_to_session.py` copied verbatim, `--path_prefix '../../'`; when `skip_igv = false`; per-sample tracks from `config.samples_list`, merged tracks only when `merged_samples` is set and the merge branch is on, consensus BED only when `skip_consensus_peaks = false` (one `mLb_*` set — see below) |
@@ -388,7 +388,7 @@ never instantiates it. With no `_REP\d+` samples the `merge_replicates`
 rule instantiates nothing and the default plan is untouched.
 
 **Engine requirements**: oxo-flow >= 0.36.1 (tested floor; validated on
-0.36.1+b6702d36). The port relies on `optional = "any"` alternative inputs
+0.38.0, CI-pinned; originally validated on 0.36.1+b6702d36). The port relies on `optional = "any"` alternative inputs
 (0.16.0), `input_groups` (0.17.0), the `optional = "any"` when-gated-producer
 pruning fix (0.21.2), and `expand_inputs` gather-pruning behavior (0.32.0);
 older engines are unsupported. `input_groups` is active on supported engines:
@@ -463,6 +463,14 @@ contracts, narrow_peak rejection, and pinned envs), metadata schema +
 `scope`/`rule_count` consistency with the resolved workflow, the
 off-by-default branch gates and the README/docs claims.
 
+**Absolute `out_dir` note (oxo-flow 0.38.0)**: the symlink rules
+(`picard_mergesamfiles`, `qce::mkarv`) resolve absolute inputs safely and are
+tested directly with an absolute `out_dir`. On a clean tree, however,
+oxo-flow 0.38.0's `input_groups` discovery matches producer outputs
+relative to the workflow root, so an absolute `config.out_dir` prevents
+`input_groups` rules (MACS2/HOMER/FRiP/deepTools/ataqv) from being planned
+before files exist on disk; the default relative `out_dir` is unaffected.
+
 `test/run_branches.py` is the executed evidence layer: it copies the repo
 into a temp sandbox, puts deterministic boundary stubs on `PATH` behind a
 fake `conda` wrapper, and runs the real engine (`--skip-env-setup`) through
@@ -480,8 +488,9 @@ aligners, khmer, prepare_reference and gunzip branches. Stubs validate their
 selected inputs, write the declared outputs, and log the invocation for
 structural/numeric assertions. `test/test_audit_fixes.py` adds the executed
 audit-fix checks (read-only reference staging, MACS2 BAM/BAMPE, keep_dups /
-keep_multi_map flags, declared Chromap index, per-rule sort/orphan scratch)
-and old-logic mutation cases that restore the pre-fix shell behavior and
+keep_multi_map flags, declared Chromap index, per-rule sort/orphan scratch,
+absolute `out_dir` symlink rules and FRiP scratch-only flagstat) and
+old-logic mutation cases that restore the pre-fix shell behavior and
 confirm the new assertions reject it. See `test/run.sh` for details.
 
 ## License

@@ -7,7 +7,9 @@ temporarily restore the pre-fix shell logic in the sandbox copy and assert that
 the old behavior is observable (and therefore fails the new contract checks).
 """
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -724,6 +726,125 @@ def test_orphan_rule_stale_empty_and_mutations():
         sb.cleanup()
 
 
+def test_absolute_out_dir_and_frip_scratch():
+    """Absolute out_dir symlink rules (picard_mergesamfiles, mkarv) and the
+    frip_score scratch-only flagstat contract, with old-logic mutations."""
+    sb = R.Sandbox("abs-outdir")
+
+    def run_cmd(cmd):
+        return subprocess.run(["bash", "-c", cmd], cwd=sb.repo, env=sb.env(),
+                                capture_output=True, text=True, timeout=60)
+
+    try:
+        abs_out = str(sb.repo / "abs_results")
+        p, d = sb.dry_run_json("--arg", "out_dir=" + abs_out)
+        check(p.returncode == 0, "absolute out_dir default dry-run failed")
+        pic = next(e for e in d["plan"] if e["name"].startswith("picard_mergesamfiles")
+                   and e["name"].endswith("S1"))
+        cmd = pic["command"]
+        check('case "' + abs_out + '/bwa/library/S1.Lb.sorted.bam" in' in cmd,
+              "picard_mergesamfiles lost the absolute-safe case helper")
+        check('ln -sf "$PWD/' + abs_out not in cmd,
+              "picard_mergesamfiles still prefixes absolute out_dir with $PWD")
+        src = Path(abs_out) / "bwa" / "library" / "S1.Lb.sorted.bam"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("BAM\n")
+        r = run_rendered(sb, pic)
+        check(r.returncode == 0, "picard rendered command failed for abs out_dir: %s" % r.stderr)
+        link = Path(pic["outputs_expanded"][0])
+        check(link.is_symlink(), "picard_mergesamfiles did not publish a symlink under abs out_dir")
+        if link.is_symlink():
+            target = os.readlink(str(link))
+            check(os.path.isabs(target) and os.path.exists(target) and
+                  Path(target).resolve() == src.resolve(),
+                  "picard symlink target does not resolve to abs source: %r" % target)
+        # mkarv branch (skip_ataqv=false): the plan reports missing peaks because
+        # oxo-flow 0.38 input_groups discovery does not match absolute producer
+        # outputs; the rendered mkarv shell itself must still be absolute-safe.
+        p2 = sb.run_engine("dry-run", "main.oxoflow", "--json",
+                           "--arg", "out_dir=" + abs_out,
+                           "--arg", "skip_ataqv=false", expect=None)
+        d2 = json.loads(p2.stdout)
+        mk = next(e for e in d2["plan"] if e["name"].startswith("qce::mkarv"))
+        mcmd = mk["command"]
+        check('case "$j" in' in mcmd and 'JABS="$j"' in mcmd,
+              "mkarv lost the absolute-safe case helper")
+        check('ln -sf "$PWD/$j" jsons/' not in mcmd,
+              "mkarv still prefixes absolute out_dir inputs with $PWD")
+        for s in ("S1", "S2"):
+            q = Path(abs_out) / "bwa" / "merged_library" / "ataqv" / "broad_peak" / (s + ".ataqv.json")
+            q.parent.mkdir(parents=True, exist_ok=True)
+            q.write_text('{"name": "%s"}\n' % s)
+        r = run_cmd(mcmd)
+        check(r.returncode == 0, "mkarv rendered command failed for abs out_dir: %s" % r.stderr)
+        html = Path(abs_out) / "bwa" / "merged_library" / "ataqv" / "broad_peak" / "html" / "index.html"
+        check(html.is_file() and html.stat().st_size > 0,
+              "mkarv did not publish html/index.html under abs out_dir")
+        mk_calls = [c for c in sb.calls() if c["tool"] == "mkarv"]
+        check(mk_calls and sorted(mk_calls[-1]["extra"].split("jsons=", 1)[-1].split(",")) ==
+              ["S1.ataqv.json", "S2.ataqv.json"],
+              "mkarv did not receive both ataqv JSONs: %r" % mk_calls)
+        for s in ("S1", "S2"):
+            jlink = sb.repo / "jsons" / (s + ".ataqv.json")
+            check(jlink.is_symlink() and os.path.isabs(os.readlink(str(jlink))),
+                  "mkarv jsons link is not absolute: %s" % jlink)
+        # mutation: restoring the old $PWD prefix breaks both rules
+        old_pic = re.sub(
+            r'case "[^"]+" in\n    /\*\) SRC="[^"]+" ;;\n    \*\)  SRC="[^"]+" ;;\nesac\n'
+            r'ln -sf "\$SRC" "([^"]+)"',
+            r'ln -sf "$PWD/' + abs_out + r'/bwa/library/S1.Lb.sorted.bam" \1',
+            cmd)
+        check(old_pic != cmd, "picard old-logic mutation did not match")
+        link.unlink()
+        r = run_cmd(old_pic)
+        check(r.returncode != 0 and "dangling symlink" in (r.stdout + r.stderr),
+              "old picard $PWD prefix unexpectedly succeeded with abs out_dir")
+        old_mk = re.sub(
+            r'    case "\$j" in\n        /\*\) JABS="\$j" ;;\n        \*\)  JABS="\$PWD/\$j" ;;\n    esac\n'
+            r'    ln -sf "\$JABS" jsons/',
+            '    ln -sf "$PWD/$j" jsons/', mcmd)
+        check(old_mk != mcmd, "mkarv old-logic mutation did not match")
+        for j in (sb.repo / "jsons").glob("*.ataqv.json"):
+            j.unlink()
+        r = run_cmd(old_mk)
+        check(r.returncode != 0, "old mkarv $PWD prefix unexpectedly succeeded with abs out_dir")
+    finally:
+        sb.cleanup()
+
+    # frip_score: scratch-only flagstat + numeric output, old-logic mutation
+    sb = R.Sandbox("frip-sidecar")
+    try:
+        p, d = sb.dry_run_json("--rerun")
+        check(p.returncode == 0, "frip dry-run failed")
+        entry = next(e for e in d["plan"]
+                     if e["name"].startswith("frip_score") and e["name"].endswith("S1"))
+        r = run_rendered(sb, entry)
+        check(r.returncode == 0, "frip rendered command failed: %s" % r.stderr)
+        out = sb.repo / entry["outputs_expanded"][0]
+        fields = out.read_text().split()
+        check(len(fields) == 2 and fields[0] == "S1" and
+              abs(float(fields[1]) - 0.01) < 1e-9,
+              "FRiP numeric value wrong: %r" % (out.read_text(),))
+        input_bam = sb.repo / entry["inputs_expanded"][0]
+        sidecar = Path(str(input_bam) + ".flagstat")
+        check(not sidecar.exists(), "frip_score created undeclared flagstat beside BAM")
+        mutate_file(sb, "main.oxoflow", [
+            ('samtools flagstat {input[0]} > "$SCRATCH/flagstat.txt"\n',
+             'samtools flagstat {input[0]} > {input[0]}.flagstat\n'),
+            ("MAPPED=$(grep 'mapped (' \"$SCRATCH/flagstat.txt\"",
+             "MAPPED=$(grep 'mapped (' {input[0]}.flagstat")])
+        p2, d2 = sb.dry_run_json("--rerun")
+        check(p2.returncode == 0, "mutated frip dry-run failed")
+        old_entry = next(e for e in d2["plan"]
+                         if e["name"].startswith("frip_score") and e["name"].endswith("S1"))
+        r = run_rendered(sb, old_entry)
+        check(r.returncode == 0, "old frip shell failed: %s" % r.stderr)
+        check(sidecar.exists() and sidecar.stat().st_size > 0,
+              "mutation restoring beside-BAM flagstat did not recreate the sidecar")
+    finally:
+        sb.cleanup()
+
+
 def main():
     R.failures.clear()
     for fn in (test_reference_readonly_and_old_mutation,
@@ -735,7 +856,8 @@ def main():
                test_chromap_equality_shell_guards,
                test_keep_flag_branch_matrix_and_mutation,
                test_sort_stats_stale_empty_and_mutations,
-               test_orphan_rule_stale_empty_and_mutations):
+               test_orphan_rule_stale_empty_and_mutations,
+               test_absolute_out_dir_and_frip_scratch):
         try:
             fn()
         except Exception as exc:  # noqa: BLE001

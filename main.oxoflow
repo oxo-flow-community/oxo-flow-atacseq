@@ -342,8 +342,15 @@ description = "PICARD_MERGESAMFILES_LIBRARY: merge resequenced libraries (single
 # ("File exists") — upstream only ever runs on a fresh workdir, so it uses -s.
 shell = """
 set -euo pipefail
-ln -sf "$PWD/{input[0]}" {output[0]}
-[ -e {output[0]} ] || { echo "picard_mergesamfiles: dangling symlink for {sample}" >&2; exit 1; }
+# Absolute-safe source resolution: config.out_dir may be absolute (common on
+# HPC); prefixing an absolute input with $PWD produced a dangling
+# $PWD//abs/path symlink.
+case "{input[0]}" in
+    /*) SRC="{input[0]}" ;;
+    *)  SRC="$PWD/{input[0]}" ;;
+esac
+ln -sf "$SRC" "{output[0]}"
+[ -e "{output[0]}" ] || { echo "picard_mergesamfiles: dangling symlink for {sample}" >&2; exit 1; }
 """
 
 [rules.resources]
@@ -789,10 +796,22 @@ when = "wc_lines(\".oxo-flow/merge_scope/{sample}.ok\") > 0"
 description = "FRIP_SCORE: fraction of reads in peaks (feeds the excluded MULTIQC_CUSTOM_PEAKS upstream; kept as the pipeline runs it on the default path)"
 shell = """
 set -euo pipefail
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/frip_score.{sample}.XXXXXX")
+cleanup_frip_scratch() { rm -rf "$SCRATCH"; }
+trap cleanup_frip_scratch EXIT
+rm -f {output[0]}
 READS_IN_PEAKS=$(intersectBed -a {input[0]} -b $(printf '%s\\n' {input} | tail -1) -bed -c -f 0.20 | awk -F '\\t' '{sum += $NF} END {print sum}')
-samtools flagstat {input[0]} > {input[0]}.flagstat
-grep 'mapped (' {input[0]}.flagstat | grep -v "primary" | awk -v a="$READS_IN_PEAKS" -v OFS='\\t' '{print "{sample}", a/$1}' > {output[0]}
-[ -s {output[0]} ] || { echo "frip_score: empty FRiP output for {sample}" >&2; exit 1; }
+# Keep the flagstat in per-rule scratch: writing it beside the shared input
+# BAM left an undeclared sidecar in results/ (stale artifacts, MultiQC scans).
+samtools flagstat {input[0]} > "$SCRATCH/flagstat.txt"
+MAPPED=$(grep 'mapped (' "$SCRATCH/flagstat.txt" | grep -v "primary" | awk '{print $1; exit}')
+[ -n "$MAPPED" ] || { echo "frip_score: no mapped read count for {sample}" >&2; exit 1; }
+printf '%s' "$MAPPED" | grep -Eq '^[0-9]+$' || { echo "frip_score: invalid mapped count '$MAPPED' for {sample}" >&2; exit 1; }
+[ "$MAPPED" -gt 0 ] || { echo "frip_score: zero mapped reads for {sample}" >&2; exit 1; }
+awk -v a="$READS_IN_PEAKS" -v m="$MAPPED" -v OFS='\\t' 'BEGIN { print "{sample}", a/m }' > "$SCRATCH/frip.txt"
+[ -s "$SCRATCH/frip.txt" ] || { echo "frip_score: empty FRiP output for {sample}" >&2; exit 1; }
+mv "$SCRATCH/frip.txt" {output[0]}
+[ -s {output[0]} ] || { echo "frip_score: published FRiP output missing or empty: {output[0]}" >&2; exit 1; }
 """
 
 [rules.resources]

@@ -162,8 +162,13 @@ for j in {input}; do
     [ -s "$j" ] || { echo "mkarv: ataqv JSON missing/empty: $j" >&2; exit 1; }
     # absolute target: a relative target resolves against jsons/, not the
     # workdir root (broken link -> 'metrics file not found'); -f keeps the
-    # re-run safe
-    ln -sf "$PWD/$j" jsons/
+    # re-run safe. Absolute-safe: config.out_dir may itself be absolute, so
+    # never prefix an absolute input with $PWD.
+    case "$j" in
+        /*) JABS="$j" ;;
+        *)  JABS="$PWD/$j" ;;
+    esac
+    ln -sf "$JABS" jsons/
     LINKED=$((LINKED + 1))
 done
 [ "$LINKED" -gt 0 ] || { echo "mkarv: no ataqv JSON inputs" >&2; exit 1; }

@@ -123,8 +123,8 @@ class Sandbox:
         if path.exists():
             path.unlink()
 
-    def inject_failure(self, key):
-        (self.dir / "control" / ("fail-" + key)).write_text("1\n")
+    def inject_failure(self, key, token="1"):
+        (self.dir / "control" / ("fail-" + key)).write_text(token + "\n")
 
     def clear_failures(self):
         for f in (self.dir / "control").glob("fail-*"):
@@ -1003,9 +1003,12 @@ def test_rerun_and_failure():
         check(p2.returncode == 0, "rerun over stale outputs failed")
         check(peak.read_text() == original, "rerun did not refresh stale peak output")
         check(not stale_mqc.exists(), "multiqc rerun left stale data-dir file")
-        # failure injection: macs2 fails; declared outputs rolled back and run fails
+        # failure injection: macs2 fails for S1; declared outputs rolled back
+        # and run fails. Target a single sample instance (the stub matches the
+        # token against its arguments) so the parallel S1/S2 scheduling cannot
+        # cancel S1 before its shell clears the stale peak.
         sb.clear_calls()
-        sb.inject_failure("macs2")
+        sb.inject_failure("macs2", token="S1.mLb.clN")
         p3 = sb.run("--rerun", expect=None)
         check(p3.returncode != 0, "macs2 failure must fail the run")
         check("macs2_callpeak" in (p3.stderr + p3.stdout),

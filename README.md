@@ -196,8 +196,11 @@ Representative deliverables under `out_dir` (paths below use the default
   `trimgalore` always publishes (see Known divergences).
 - `results/bwa/library/` — per-sample alignment BAMs and
   `results/bwa/library/samtools_stats/` (`.stats`, `.flagstat`,
-  `.idxstats`); alternative aligners also write their BAMs there and logs
-  under `results/bwa/library/log/`.
+  `.idxstats`); alternative aligners also write their BAMs there.
+  Bowtie2 and STAR write logs under `results/bwa/library/log/`
+  (`{sample}.bowtie2.log`; STAR `{sample}.Log.final.out`,
+  `{sample}.Log.out`, `{sample}.Log.progress.out`); Chromap writes only the
+  BAM (no log file in that directory).
 - `results/bwa/merged_library/` — merged/deduplicated/filtered BAMs
   (`{sample}.mLb.clN.sorted.bam`),
   `results/bwa/merged_library/samtools_stats/`, and Picard
@@ -238,8 +241,11 @@ Representative deliverables under `out_dir` (paths below use the default
   run: `genome.fa.include_regions.bed` (mitochondrial/blacklist filter),
   `kmers.txt` (khmer genome-size estimate), `genome.fa.autosomes.txt`
   (ataqv), `index/ref.gtf` (GFFREAD), and
-  `results/genome/index/bwa/` (`index.fa.{amb,ann,bwt,pac,sa}` from
-  `prepare_reference` or `bwa_index_src`).
+  `results/genome/index/bwa/index.fa.{amb,ann,bwt,pac,sa}` (unpacked from
+  `bwa_index_src` by `ref::untar_bwa_index`). Separately,
+  `prepare_reference = true` writes the BWA index at the configured
+  `bwa_index` prefix (`{config.bwa_index}.{amb,ann,bwt,pac,sa}`) and
+  FASTA index / chrom sizes at `config.fai` / `config.chrom_sizes`.
 - `results/multiqc/multiqc_report.html` (+ `multiqc_data/`,
   `multiqc_plots/`) — combined report, skipped when
   `skip_multiqc = true`.

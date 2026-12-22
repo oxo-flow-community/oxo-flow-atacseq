@@ -879,6 +879,49 @@ def main():
     check(any(p.endswith("_peaks.broadPeak") for p in macs2_outs),
           "macs2_callpeak missing broadPeak output")
 
+    # R1/R2: Outputs/QC map must attribute declared paths accurately.
+    norm_out = re.sub(r"\s+", " ", out_section)
+    bwa_idx_outs = parse_outputs(by_name.get("bwa_index", {}).get("block", ""))
+    for ext in ("amb", "ann", "bwt", "pac", "sa"):
+        check("{config.bwa_index}.%s" % ext in bwa_idx_outs,
+              "ref::bwa_index must declare the index at config.bwa_index")
+    check(not any("genome/index/bwa" in p for p in bwa_idx_outs),
+          "ref::bwa_index must not declare results/genome/index/bwa")
+    untar_outs = parse_outputs(by_name.get("untar_bwa_index", {}).get("block", ""))
+    for ext in ("amb", "ann", "bwt", "pac", "sa"):
+        check("{config.out_dir}/genome/index/bwa/index.fa.%s" % ext in untar_outs,
+              "ref::untar_bwa_index must declare results/genome/index/bwa/index.fa.%s" % ext)
+    check("`prepare_reference` or `bwa_index_src`" not in norm_out,
+          "README Outputs/QC misattributes results/genome/index/bwa to prepare_reference")
+    check("unpacked from `bwa_index_src` by `ref::untar_bwa_index`" in norm_out,
+          "README Outputs/QC must attribute results/genome/index/bwa to bwa_index_src")
+    check("configured `bwa_index` prefix" in norm_out and
+          "{config.bwa_index}.{amb,ann,bwt,pac,sa}" in norm_out,
+          "README Outputs/QC must say prepare_reference writes at the bwa_index prefix")
+    check("config.fai` / `config.chrom_sizes" in norm_out,
+          "README Outputs/QC must mention prepare_reference fai/chrom_sizes outputs")
+    bowtie_outs = parse_outputs(by_name.get("bowtie2_align", {}).get("block", ""))
+    star_outs = parse_outputs(by_name.get("star_align", {}).get("block", ""))
+    chromap_outs = parse_outputs(by_name.get("chromap_align", {}).get("block", ""))
+    chromap_idx_outs = parse_outputs(by_name.get("chromap_index", {}).get("block", ""))
+    check(any(p.endswith("bwa/library/log/{sample}.bowtie2.log") for p in bowtie_outs),
+          "bowtie2_align must declare its results/bwa/library/log output")
+    star_logs = [p for p in star_outs if p.endswith((
+        "bwa/library/log/{sample}.Log.final.out",
+        "bwa/library/log/{sample}.Log.out",
+        "bwa/library/log/{sample}.Log.progress.out"))]
+    check(len(star_logs) == 3, "star_align must declare its three library/log outputs")
+    check(not any("bwa/library/log/" in p for p in chromap_outs),
+          "chromap_align must not declare log outputs")
+    check(not any("bwa/library/log/" in p for p in chromap_idx_outs),
+          "chromap_index must not declare log outputs")
+    check("alternative aligners also write their BAMs there and logs" not in norm_out,
+          "README Outputs/QC still claims all alternative aligners write logs")
+    check("Bowtie2 and STAR write logs under `results/bwa/library/log/`" in norm_out,
+          "README Outputs/QC must qualify library/log as Bowtie2 and STAR")
+    check(re.search(r"Chromap writes only the BAM \(no log file", norm_out) is not None,
+          "README Outputs/QC must state Chromap writes only the BAM and no log file")
+
     # F2/F3: min_trimmed_reads and save_trimmed are inert and documented as
     # such; trimmed FASTQs are always published by trimgalore.
     wf_texts = [main_text]

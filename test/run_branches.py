@@ -245,6 +245,16 @@ def test_default_se():
             args = c["args"]
             check("-T" in args and args[args.index("-T") + 1].startswith("/"),
                   "SE samtools sort -T must be a per-rule scratch path: %r" % args)
+        # FRiP numeric: stub intersectBed 1 in-peak read / 100 mapped = 0.01
+        frip = sb.out("bwa", "merged_library", "macs2", "broad_peak", "qc", "S1.FRiP.txt")
+        fields = frip.read_text().split()
+        check(len(fields) == 2 and fields[0] == "S1" and
+              abs(float(fields[1]) - 0.01) < 1e-9,
+              "FRiP value wrong (expected S1 0.01): %r" % (frip.read_text(),))
+        for bam in ("S1.mLb.clN.sorted.bam", "S2.mLb.clN.sorted.bam"):
+            side = sb.out("bwa", "merged_library", bam + ".flagstat")
+            check(not side.exists(),
+                  "frip_score left undeclared flagstat beside input BAM: %s" % side)
         # numeric: flagstat 100 mapped -> scale factor 1000000/100 = 10000
         scale = sb.out("bwa", "merged_library", "bigwig", "scale", "S1.mLb.clN.scale_factor.txt")
         check(scale.exists() and scale.read_text().strip() == "10000",

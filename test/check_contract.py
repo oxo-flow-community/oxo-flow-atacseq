@@ -335,12 +335,22 @@ def main():
         "frip_score": ["[ -s {output[0]} ]"],
         "ucsc_bedgraphtobigwig": ["[ -s {output[0]} ]"],
         "multiqc": [
-            "[ -s multiqc_report.html ]", "[ -s multiqc_report.html ] ||",
-            "if [ -d multiqc_plots ]",
+            '[ -s "$MQ_TMP/multiqc_report.html" ]',
+            '[ -s "$MQ_TMP/multiqc_report.html" ] ||',
+            'if [ -d "$MQ_TMP/multiqc_plots" ]',
+            'ln -sfn "$MQ_OUT" "$MQ_TMP/results"',
+            '( cd "{config.out_dir}/multiqc" && rm -rf multiqc_data multiqc_plots )',
+            "refusing unsafe config.out_dir",
+            "cleanup_multiqc_tmp",
         ],
         "multiqc_pe": [
-            "[ -s multiqc_report.html ]", "[ -s multiqc_report.html ] ||",
-            "if [ -d multiqc_plots ]",
+            '[ -s "$MQ_TMP/multiqc_report.html" ]',
+            '[ -s "$MQ_TMP/multiqc_report.html" ] ||',
+            'if [ -d "$MQ_TMP/multiqc_plots" ]',
+            'ln -sfn "$MQ_OUT" "$MQ_TMP/results"',
+            '( cd "{config.out_dir}/multiqc" && rm -rf multiqc_data multiqc_plots )',
+            "refusing unsafe config.out_dir",
+            "cleanup_multiqc_tmp",
         ],
         "genome_blacklist_regions": [
             "| complementBed", "TMP_BED=", "TMP_OUT=",
@@ -377,8 +387,34 @@ def main():
                   "%s: '&& mv' at end is not fail-safe under set -e" % name)
             check("|| true" not in shell,
                   "%s: strict mode must not mask a MultiQC failure" % name)
-            check("[ -s multiqc_report.html ] ||" in shell,
+            check('[ -s "$MQ_TMP/multiqc_report.html" ] ||' in shell,
                   "%s: missing fail-closed report validation" % name)
+            check("rm -rf {config.out_dir}" not in shell and
+                  'rm -rf "{config.out_dir}' not in shell,
+                  "%s: absolute recursive rm trips engine E011 outside workdir" % name)
+            check("cd {config.out_dir}/multiqc" not in shell,
+                  "%s: unquoted cd path breaks out_dir paths with spaces" % name)
+
+    # Absolute out_dir support: every input_groups pattern that expands
+    # config.out_dir starts with the zero-width `**/` glob so the engine's
+    # absolute-pattern producer matching keeps the rules in the plan.
+    for rel in [MAIN] + ["modules/%s.oxoflow" % m for m in MODULE_NAMES]:
+        for line in read(rel).splitlines():
+            if ("pattern =" in line and "group_by" in line
+                    and "{config.out_dir}" in line):
+                check('pattern = "**/{config.out_dir}' in line,
+                      "%s: input_groups pattern lacks zero-width **/ prefix: %s"
+                      % (rel, line.strip()))
+
+    # MACS2 clears its stale declared peaks before any early-exit validation.
+    macs_shell = by_name.get("macs2_callpeak", {}).get("shell", "")
+    macs_rm = macs_shell.find("rm -f {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak")
+    check(macs_rm >= 0, "macs2_callpeak: missing stale peak clearing")
+    for guard in ('if [ "{config.narrow_peak}" = "true" ]',
+                  '[ -s {config.out_dir}/genome/kmers.txt ]'):
+        idx = macs_shell.find(guard)
+        check(idx >= 0 and macs_rm < idx,
+              "macs2_callpeak: stale clearing must precede %r" % guard)
 
     # Concurrency + stale raw_dir: fastqc/trimgalore (SE and PE) share
     # workdir symlinks and run concurrently through the atomic staging helper

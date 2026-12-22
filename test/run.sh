@@ -12,7 +12,18 @@ PYTHON=${PYTHON:-python3}
 # from a previous live run of main.oxoflow (e.g. the khmer branch's
 # results/genome/kmers.txt) silently flips `[run:` to `[skip: outputs
 # up-to-date]` on re-runs and breaks the assertions. CI clones are clean; local
-# and shared-server re-runs are not — start every suite from a clean slate.
+# and shared-server re-runs are not — start every suite from a clean slate,
+# preserving any pre-existing user outputs first.
+source test/lib_preserve.sh
+cleanup_on_exit() {
+    local rc=$?
+    restore_outputs || true
+    exit "$rc"
+}
+trap cleanup_on_exit EXIT
+preserve_outputs results .oxo-flow logs
+echo "==> Output preservation safety checks"
+bash test/preserve_outputs_test.sh
 rm -rf results .oxo-flow logs
 
 echo "==> static contract checks (offline)"

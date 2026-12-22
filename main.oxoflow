@@ -45,21 +45,21 @@ chrom_sizes = "test/fixtures/genome/genome.fa.sizes"  # CUSTOM_GETCHROMSIZES out
 blacklist = ""                                        # params.blacklist — include-regions BED (complement of ENCODE
                                                       # blacklist + chrM when keep_mito=false); empty = no -L filter
 macs_gsize = "2.7e9"                                  # params.genomes[...].macs_gsize (read-length keyed, e.g. GRCh37/38 @50bp); "" = auto-estimate via khmer at config.read_length (upstream KHMER_UNIQUEKMERS)
-read_length = 50                                      # params.read_length — khmer k-mer size for the macs_gsize auto-estimate
+read_length = 50                                      # bp; params.read_length — khmer k-mer size (bp) for the macs_gsize auto-estimate
 out_dir = "results"                                   # params.outdir
 raw_dir = "test/fixtures/raw"                         # input fastqs (raw/<sample>.fastq.gz for single-end)
 # GB passed to picard -Xmx. Previously derived from the rule's 36G
 # resource budget (Xmx≈30G), which thrash-killed the JVM on a 3.7 GB
 # machine (live run); the resource budget still drives scheduling.
-picard_xmx_gb = 8
+picard_xmx_gb = 8               # GB; Picard Java heap ceiling (--Xmx)
 # Upstream default params (kept as config so CLI overrides work)
 # narrow_peak is accepted only as false: this port is broadPeak-only and
 # macs2_callpeak fails closed when narrow_peak=true (see README divergences).
 narrow_peak = false
-broad_cutoff = 0.1
-fragment_size = 200
-fingerprint_bins = 500000
-min_trimmed_reads = 10000
+broad_cutoff = 0.1              # fraction (0-1); MACS2 --broad-cutoff
+fragment_size = 200             # bp; expected fragment size
+fingerprint_bins = 500000       # bins; deepTools plotFingerprint bin count
+min_trimmed_reads = 10000       # reads; minimum trimmed reads per sample
 keep_dups = false
 keep_multi_map = false
 save_trimmed = false
@@ -90,8 +90,8 @@ skip_consensus_peaks = true   # upstream default false; port ships this branch O
 skip_peak_qc = true           # upstream default false; port ships the R QC plots OFF (set false to enable)
 skip_deseq2_qc = true         # upstream default false; port ships DESeq2 QC OFF (set false to enable)
 skip_peak_annotation = false  # params.skip_peak_annotation (default false — HOMER annotation on by default, as upstream)
-min_reps_consensus = 1        # params.min_reps_consensus
-deseq2_vst = true             # params.deseq2_vst
+min_reps_consensus = 1        # int (replicates); params.min_reps_consensus
+deseq2_vst = true             # bool; params.deseq2_vst (variance stabilizing transformation)
 multiqc_custom_peaks = false  # port-only switch: emit MULTIQC_CUSTOM_PEAKS peak-count/FRiP TSVs
 skip_merge_replicates = false # params.skip_merge_replicates (upstream default false = merged-replicate analysis ON when replicate samples are declared)
 merged_samples = ""           # base names of replicate groups (e.g. "S1,S2" for samples S1_REP1/S1_REP2/S2_REP1/S2_REP2) — feeds merged-replicate files into the MultiQC / IGV aggregation rules; empty = no-op

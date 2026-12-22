@@ -291,7 +291,9 @@ name = "bedtools_genomecov_pe"
 # the BAM and the flagstat is the last entry either way; the declared
 # inputs keep the per-sample paths explicit.
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
+    # Leading `**/` matches zero dirs so relative and absolute config.out_dir
+    # producer outputs both match (see main.oxoflow merge_replicates note).
+    { pattern = "**/{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
 input = [
     "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam",
@@ -344,7 +346,9 @@ name = "plotfingerprint_pe"
 # the BAM is also declared explicitly ({input[0]} is the BAM either way;
 # the .bai rides along for the DAG edge).
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
+    # Leading `**/` matches zero dirs so relative and absolute config.out_dir
+    # producer outputs both match (see main.oxoflow merge_replicates note).
+    { pattern = "**/{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
 input = [
     "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam",
@@ -421,19 +425,33 @@ output = [
 description = "MULTIQC: aggregate QC report, paired-end run (upstream MULTIQC local module)"
 shell = """
 set -euo pipefail
-ln -sf assets/multiqc_config.yml multiqc_config.yml
-multiqc \\
-    -f \\
-    .
-[ -s multiqc_report.html ] || { echo "multiqc_pe: report not produced" >&2; exit 1; }
+# See main.oxoflow `multiqc`: private scratch with results -> config.out_dir
+# so the config's ./results path_filters work for relative and absolute out_dir.
+MQ_TMP=$(mktemp -d "${TMPDIR:-/tmp}/multiqc_pe.XXXXXX")
+cleanup_multiqc_tmp() { rm -rf "$MQ_TMP"; }
+trap cleanup_multiqc_tmp EXIT
+ln -sf "$PWD/assets/multiqc_config.yml" "$MQ_TMP/multiqc_config.yml"
+case "{config.out_dir}" in
+    /*) MQ_OUT="{config.out_dir}" ;;
+    *)  MQ_OUT="$PWD/{config.out_dir}" ;;
+esac
+ln -sfn "$MQ_OUT" "$MQ_TMP/results"
+( cd "$MQ_TMP" && multiqc -f . )
+[ -s "$MQ_TMP/multiqc_report.html" ] || { echo "multiqc_pe: report not produced" >&2; exit 1; }
 
-mkdir -p {config.out_dir}/multiqc
-# re-run safe: the engine re-runs this rule in place on config invalidation,
-# and mv refuses to replace the directories the previous run left behind
-rm -rf {config.out_dir}/multiqc/multiqc_data {config.out_dir}/multiqc/multiqc_plots
-mv multiqc_report.html {config.out_dir}/multiqc/
-mv multiqc_data {config.out_dir}/multiqc/
-if [ -d multiqc_plots ]; then mv multiqc_plots {config.out_dir}/multiqc/; fi
+# Fail closed before the relative-target cleanup below if out_dir is root/home.
+case "{config.out_dir}" in
+    ""|"/"|"~"|"~"/*)
+        echo "multiqc_pe: refusing unsafe config.out_dir for cleanup: '{config.out_dir}'" >&2
+        exit 1 ;;
+esac
+mkdir -p "{config.out_dir}/multiqc"
+# re-run safe: relative targets inside the verified target dir avoid E011 on
+# absolute out_dir outside the workdir.
+( cd "{config.out_dir}/multiqc" && rm -rf multiqc_data multiqc_plots )
+mv "$MQ_TMP/multiqc_report.html" "{config.out_dir}/multiqc/"
+mv "$MQ_TMP/multiqc_data" "{config.out_dir}/multiqc/"
+if [ -d "$MQ_TMP/multiqc_plots" ]; then mv "$MQ_TMP/multiqc_plots" "{config.out_dir}/multiqc/"; fi
 """
 when = "config.paired && !config.skip_multiqc"
 

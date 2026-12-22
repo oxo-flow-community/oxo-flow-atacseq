@@ -516,7 +516,14 @@ input_groups = [
     # (upstream keeps them unmerged); duplicates are re-marked/removed on
     # the merged BAM below, matching upstream
     # MERGED_REPLICATE_MARKDUPLICATES_PICARD.
-    { pattern = "{config.out_dir}/bwa/merged_library/{sample}_REP{rep}.mLb.clN.sorted.bam", group_by = "sample" },
+    # The leading `**/` matches zero directories, so the pattern accepts BOTH
+    # relative (`results/...`) and absolute (`/abs/out/...`) producer outputs:
+    # oxo-flow 0.38.0 expands an absolute `{config.out_dir}` into an absolute
+    # pattern, then matches the leftover relative tail against absolute
+    # producer strings and drops the rule from the plan unless the pattern
+    # itself starts with a zero-width recursive glob (engine issue; see
+    # README "Absolute out_dir support").
+    { pattern = "**/{config.out_dir}/bwa/merged_library/{sample}_REP{rep}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
 input = [
     "{config.reference}",
@@ -631,7 +638,7 @@ name = "macs2_callpeak"
 # merged BAMs). On the default path (no `_REP\d+` samples) the instances
 # are exactly the per-sample ones.
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
+    { pattern = "**/{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
 # Declared input: the explicit per-sample path; on input_groups engines the
 # grouped file (the same path) leads {input}, so {input[0]} is the filtered
@@ -651,6 +658,12 @@ when = "wc_lines(\".oxo-flow/merge_scope/{sample}.ok\") > 0"
 description = "MACS2_CALLPEAK: call peaks with MACS2 (broad-peak default, no control, single-end BAM)"
 shell = """
 set -euo pipefail
+# Clear stale declared outputs FIRST, before any early-exit validation, so a
+# gated rejection (narrow_peak, missing khmer estimate) or a failed tool call
+# never leaves old peaks looking like fresh results.
+rm -f {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak \\
+      {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.gappedPeak \\
+      {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.xls
 # Narrow peaks are not supported by this port: every downstream consumer
 # (HOMER, FRiP, QC plots, consensus, DESeq2, IGV, MultiQC) is broadPeak-only.
 # Reject rather than silently emit broad peaks under a narrow_peak=true config.
@@ -673,11 +686,6 @@ fi
 # paired-end data (meta.single_end ? 'BAM' : 'BAMPE').
 FORMAT="BAM"
 [ "{config.paired}" = "true" ] && FORMAT="BAMPE"
-# Clear stale declared outputs before the tool so a failed/rerun call never
-# leaves old peaks looking like fresh results (and rollback assertions hold).
-rm -f {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak \\
-      {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.gappedPeak \\
-      {config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.xls
 macs2 \\
     callpeak \\
     --keep-dup all \\
@@ -707,7 +715,7 @@ name = "homer_annotatepeaks"
 # Group files render first in {input}: {input[0]} is the peaks file, the
 # declared reference/gtf inputs append after.
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak", group_by = "sample" },
+    { pattern = "**/{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak", group_by = "sample" },
 ]
 # The peaks file is also declared explicitly (on input_groups engines the
 # grouped file leads {input}, so {input[0]} is the peaks file either way).
@@ -750,7 +758,7 @@ name = "homer_annotatepeaks_gff"
 # annotates from that declared file. Same outputs as homer_annotatepeaks;
 # exactly one twin's gate is open for a valid annotation configuration.
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak", group_by = "sample" },
+    { pattern = "**/{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak", group_by = "sample" },
 ]
 input = [
     "{config.out_dir}/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.broadPeak",
@@ -789,7 +797,7 @@ name = "frip_score"
 # the BAM and the peak set is the last entry either way; the declared
 # inputs keep the per-sample paths explicit.
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
+    { pattern = "**/{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
 input = [
     "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam",
@@ -834,7 +842,7 @@ name = "bedtools_genomecov"
 # the BAM and the flagstat is the last entry either way; the declared
 # inputs keep the per-sample paths explicit.
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
+    { pattern = "**/{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
 input = [
     "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam",
@@ -887,7 +895,7 @@ name = "ucsc_bedgraphtobigwig"
 # The bedGraph is also declared explicitly ({input[0]} is the bedGraph
 # either way).
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph", group_by = "sample" },
+    { pattern = "**/{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph", group_by = "sample" },
 ]
 input = [
     "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bedGraph",
@@ -919,7 +927,7 @@ name = "deeptools_plots"
 # The bigWig is also declared explicitly ({input[0]} is the bigWig either
 # way).
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bigWig", group_by = "sample" },
+    { pattern = "**/{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bigWig", group_by = "sample" },
 ]
 input = [
     "{config.out_dir}/bwa/merged_library/bigwig/{sample}.mLb.clN.bigWig",
@@ -995,7 +1003,7 @@ name = "plotfingerprint"
 # the BAM is also declared explicitly ({input[0]} is the BAM either way;
 # the .bai rides along for the DAG edge).
 input_groups = [
-    { pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
+    { pattern = "**/{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample" },
 ]
 input = [
     "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam",
@@ -1035,9 +1043,10 @@ name = "multiqc"
 # Only the unconditional core outputs are hard inputs. Files from when-gated
 # branches (fastqc/trimgalore, deepTools plots, preseq, Picard metrics, ataqv,
 # annotation, peak QC, consensus/DESeq2, merged replicates, aligners) are
-# gathered by MultiQC's workdir scan and ordered through depends_on: a closed
-# gate counts as satisfied, an open gate must complete (and a failure blocks
-# the report) — so every skip_* combination keeps the declared DAG satisfiable.
+# gathered by MultiQC's scan of config.out_dir (via scratch results symlink)
+# and ordered through depends_on: a closed gate counts as satisfied, an open
+# gate must complete (and a failure blocks the report) — so every skip_*
+# combination keeps the declared DAG satisfiable.
 input = []
 expand_inputs = [
     { pattern = "{config.out_dir}/bwa/library/samtools_stats/{sample}.Lb.sorted.bam.stats", variables = { sample = "config.samples_list" } },
@@ -1073,22 +1082,42 @@ output = [
     "{config.out_dir}/multiqc/multiqc_data/",
     "{config.out_dir}/multiqc/multiqc_plots/",
 ]
-description = "MULTIQC: aggregate QC report (upstream MULTIQC local module; multiqc_config.yml staged like upstream so `multiqc -f .` auto-loads it)"
+description = "MULTIQC: aggregate QC report (upstream MULTIQC local module; multiqc_config.yml staged in private scratch with a results -> config.out_dir symlink so `multiqc -f .` auto-loads the config and its ./results path_filters work for relative and absolute out_dir)"
 shell = """
 set -euo pipefail
-ln -sf assets/multiqc_config.yml multiqc_config.yml
-multiqc \\
-    -f \\
-    .
-[ -s multiqc_report.html ] || { echo "multiqc: report not produced" >&2; exit 1; }
+# Run MultiQC in private scratch: the config's path_filters target the
+# ./results/... layout, so expose config.out_dir as `results` there (the
+# symlink is followed by MultiQC's directory walk). This makes absolute and
+# external out_dir scan identically to the default relative `results`.
+MQ_TMP=$(mktemp -d "${TMPDIR:-/tmp}/multiqc.XXXXXX")
+cleanup_multiqc_tmp() { rm -rf "$MQ_TMP"; }
+trap cleanup_multiqc_tmp EXIT
+ln -sf "$PWD/assets/multiqc_config.yml" "$MQ_TMP/multiqc_config.yml"
+case "{config.out_dir}" in
+    /*) MQ_OUT="{config.out_dir}" ;;
+    *)  MQ_OUT="$PWD/{config.out_dir}" ;;
+esac
+ln -sfn "$MQ_OUT" "$MQ_TMP/results"
+( cd "$MQ_TMP" && multiqc -f . )
+[ -s "$MQ_TMP/multiqc_report.html" ] || { echo "multiqc: report not produced" >&2; exit 1; }
 
-mkdir -p {config.out_dir}/multiqc
+# Fail closed before the relative-target cleanup below if out_dir is root/home.
+case "{config.out_dir}" in
+    ""|"/"|"~"|"~"/*)
+        echo "multiqc: refusing unsafe config.out_dir for cleanup: '{config.out_dir}'" >&2
+        exit 1 ;;
+esac
+mkdir -p "{config.out_dir}/multiqc"
 # re-run safe: the engine re-runs this rule in place on config invalidation,
-# and mv refuses to replace the directories the previous run left behind
-rm -rf {config.out_dir}/multiqc/multiqc_data {config.out_dir}/multiqc/multiqc_plots
-mv multiqc_report.html {config.out_dir}/multiqc/
-mv multiqc_data {config.out_dir}/multiqc/
-if [ -d multiqc_plots ]; then mv multiqc_plots {config.out_dir}/multiqc/; fi
+# and mv refuses to replace directories the previous run left behind. cd into
+# the target first so cleanup uses relative names: absolute out_dir may sit
+# outside the run workdir, where engine E011 blocks recursive rm on absolute
+# paths; these relative targets are the two fixed MultiQC dirs inside the
+# verified target directory.
+( cd "{config.out_dir}/multiqc" && rm -rf multiqc_data multiqc_plots )
+mv "$MQ_TMP/multiqc_report.html" "{config.out_dir}/multiqc/"
+mv "$MQ_TMP/multiqc_data" "{config.out_dir}/multiqc/"
+if [ -d "$MQ_TMP/multiqc_plots" ]; then mv "$MQ_TMP/multiqc_plots" "{config.out_dir}/multiqc/"; fi
 """
 when = "!config.paired && !config.skip_multiqc"
 

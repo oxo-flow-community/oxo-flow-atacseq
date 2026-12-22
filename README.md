@@ -201,7 +201,7 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | UCSC_BEDGRAPHTOBIGWIG | `ucsc_bedgraphtobigwig` | ucsc-bedgraphtobigwig 445 | identical |
 | BIGWIG_PLOT_DEEPTOOLS (COMPUTEMATRIX scale-regions + reference-point, PLOTPROFILE, PLOTHEATMAP) | `deeptools_plots` | deeptools 3.5.1 | identical args (regionBodyLength 1000, ±3000, `--missingDataAsZero --skipZeros --smartLabels`) |
 | MERGED_LIBRARY_DEEPTOOLS_PLOTFINGERPRINT | `plotfingerprint` / `pe::plotfingerprint_pe` | deeptools 3.5.1 | identical (`--extendReads fragment_size`); PE omits `--extendReads` (upstream); MultiQC 1.13 parses both raw-counts and qcmetrics outputs (narrowed search pattern, see Known divergences) |
-| MULTIQC | `multiqc` / `pe::multiqc_pe` | multiqc 1.13 | upstream mechanism replicated: `multiqc_config.yml` staged in cwd, `multiqc -f .`; config `path_filters` adapted to this port's `results/` layout; PE adds the PE fastqc/trimgalore patterns |
+| MULTIQC | `multiqc` / `pe::multiqc_pe` | multiqc 1.13 | upstream mechanism replicated in private scratch: `multiqc_config.yml` plus a `results -> config.out_dir` symlink, `multiqc -f .`; config `path_filters` adapted to this port's `./results/` layout and work for relative or absolute out_dir; PE adds the PE fastqc/trimgalore patterns |
 | BWA_INDEX | `ref::bwa_index` | bwa 0.7.17 | identical (`bwa index -p`); when `prepare_reference = true` (default false — port takes pre-built indexes) |
 | CUSTOM_GETCHROMSIZES / CUSTOM_GENOME_FASTA_INDEX (prepare_genome) | `ref::custom_getchromsizes` | samtools 1.17 (envs/samtools.yaml pin) | `samtools faidx` on a scratch symlink to `config.reference` (never writes beside a read-only reference), `cut -f 1,2` into `config.fai` and `config.chrom_sizes`; when `prepare_reference = true` |
 | GENOME_BLACKLIST_REGIONS (mitochondrial filtering) | `mito::genome_blacklist_regions` | bedtools 2.30.0 | sortBed/complementBed over `config.raw_blacklist`, then optional chrM drop (`config.mito_name`, `keep_mito`); when `mito_name`/`raw_blacklist` set; consumed via `-L` by `bamtools_filter` |
@@ -296,7 +296,10 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 - **MultiQC config**: `path_filters`/`module_order` were trimmed to the
   ported steps; preseq/featureCounts/ataqv/DESeq2 sections appear when
   their branches are enabled (the PE MultiQC adds the PE fastqc/trimgalore
-  logs). Report comment points at the upstream pipeline.
+  logs). Report comment points at the upstream pipeline. MultiQC runs in
+  private scratch with a `results -> config.out_dir` symlink so the
+  `./results` path filters apply identically for relative, absolute and
+  external out_dir.
 - **MultiQC 1.13 plotFingerprint search pattern (compatibility shim)**:
   pinned MultiQC 1.13 parses deeptools outputs with content-based search
   patterns by default; its `deeptools/plotFingerprintOutRawCounts` parser
@@ -463,13 +466,45 @@ contracts, narrow_peak rejection, and pinned envs), metadata schema +
 `scope`/`rule_count` consistency with the resolved workflow, the
 off-by-default branch gates and the README/docs claims.
 
-**Absolute `out_dir` note (oxo-flow 0.38.0)**: the symlink rules
-(`picard_mergesamfiles`, `qce::mkarv`) resolve absolute inputs safely and are
-tested directly with an absolute `out_dir`. On a clean tree, however,
-oxo-flow 0.38.0's `input_groups` discovery matches producer outputs
-relative to the workflow root, so an absolute `config.out_dir` prevents
-`input_groups` rules (MACS2/HOMER/FRiP/deepTools/ataqv) from being planned
-before files exist on disk; the default relative `out_dir` is unaffected.
+**Absolute `out_dir` support**: `config.out_dir` works relative or absolute,
+inside or outside the run workdir, through real engine plans and runs.
+- Every `input_groups` rule in `main.oxoflow` (`merge_replicates`,
+  `macs2_callpeak`, `homer_annotatepeaks`, `homer_annotatepeaks_gff`,
+  `frip_score`, `bedtools_genomecov`, `ucsc_bedgraphtobigwig`,
+  `deeptools_plots`, `plotfingerprint`), `modules/paired.oxoflow`
+  (`pe::bedtools_genomecov_pe`, `pe::plotfingerprint_pe`) and
+  `modules/qc_extra.oxoflow` (`qce::multiqc_custom_peaks`) uses a
+  zero-width `**/` prefix (`**/{config.out_dir}/...`). Engine 0.38.0 (and
+  0.36.1) splits an absolute config-expanded `input_groups` pattern into a
+  scan root and relative tail, then matches only that tail against absolute
+  producer output strings, so on a clean tree it silently drops all
+  `input_groups` rules from the plan (59 rules / 15 runnable instead of 81 /
+  29) while still reporting the plan runnable. The leading `**/` matches zero
+  directories for relative paths and the leading `/` for absolute ones,
+  restoring the full 81-rule (163-rule merged-replicate) plan with absolute
+  and relative out_dir on both engines. The default relative plan is
+  unchanged; the `**/` prefix and the resulting clean-tree plan are covered
+  by `test/test_audit_fixes.py` and `test/check_contract.py`.
+- `picard_mergesamfiles` and `qce::mkarv` resolve absolute inputs safely (no
+  `$PWD//abs` dangling symlinks).
+- `multiqc` / `pe::multiqc_pe` run in private scratch with the config staged
+  locally and a `results -> config.out_dir` symlink so the config's
+  `./results` `path_filters` match absolute/external out_dir too; stale
+  `multiqc_data`/`multiqc_plots` are cleared by `cd`-ing into
+  `{config.out_dir}/multiqc` and removing relative names (an absolute
+  `rm -rf` outside the workdir is blocked by engine preflight E011).
+- `qce::mkarv` works with `skip_ataqv=false` and absolute out_dir (both
+  engines; stub-executed run verifies `html/index.html` and absolute json
+  symlinks). Full default (`--rerun`) and `skip_ataqv=false` runs with
+  absolute out_dir inside and outside the workdir were executed with real
+  engine 0.38.0 and 0.36.1 using deterministic boundary stubs: all affected
+  rules ran (MACS2/HOMER/intersectBed counts, peak/FRiP/bigWig/ataqv/mkarv/
+  MultiQC outputs present and numeric FRiP asserted).
+- Upstream engine boundary (still worth an engine fix): `input_groups`
+  absolute-pattern producer matching (issue #425 handled disk scans only) and
+  E011 rejecting legitimate recursive cleanup of a user-chosen out_dir
+  outside the workdir. The workflow works around both; no silent truncation
+  remains.
 
 `test/run_branches.py` is the executed evidence layer: it copies the repo
 into a temp sandbox, puts deterministic boundary stubs on `PATH` behind a

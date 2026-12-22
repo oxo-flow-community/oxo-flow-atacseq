@@ -726,79 +726,262 @@ def test_orphan_rule_stale_empty_and_mutations():
         sb.cleanup()
 
 
+def _check_outputs_exist(sb, plan, label):
+    missing = []
+    for entry in plan["plan"]:
+        if entry.get("status") != "run":
+            continue
+        for out in entry.get("outputs_expanded", []):
+            path = Path(out) if os.path.isabs(out) else sb.repo / out
+            if not path.exists() or (path.is_file() and path.stat().st_size == 0):
+                missing.append("%s:%s" % (entry["name"], out))
+    check(not missing,
+          "%s: %d declared outputs missing/empty: %r" % (label, len(missing), missing[:8]))
+
+
 def test_absolute_out_dir_and_frip_scratch():
-    """Absolute out_dir symlink rules (picard_mergesamfiles, mkarv) and the
-    frip_score scratch-only flagstat contract, with old-logic mutations."""
+    """Absolute out_dir must plan and execute the FULL workflow (inside the
+    workdir and external), including every input_groups rule, the absolute-safe
+    symlink rules and the mkarv branch; plus the frip_score scratch-only
+    flagstat contract and old-logic mutations."""
     sb = R.Sandbox("abs-outdir")
 
     def run_cmd(cmd):
         return subprocess.run(["bash", "-c", cmd], cwd=sb.repo, env=sb.env(),
-                                capture_output=True, text=True, timeout=60)
+                                capture_output=True, text=True, timeout=120)
 
     try:
         abs_out = str(sb.repo / "abs_results")
-        p, d = sb.dry_run_json("--arg", "out_dir=" + abs_out)
-        check(p.returncode == 0, "absolute out_dir default dry-run failed")
-        pic = next(e for e in d["plan"] if e["name"].startswith("picard_mergesamfiles")
-                   and e["name"].endswith("S1"))
-        cmd = pic["command"]
-        check('case "' + abs_out + '/bwa/library/S1.Lb.sorted.bam" in' in cmd,
-              "picard_mergesamfiles lost the absolute-safe case helper")
-        check('ln -sf "$PWD/' + abs_out not in cmd,
-              "picard_mergesamfiles still prefixes absolute out_dir with $PWD")
+        ext_out = str(sb.dir / "external_results")
+        base_p, base_d = sb.dry_run_json()
+        check(base_p.returncode == 0, "default relative dry-run failed")
+        check(base_d["summary"]["total_rules"] == 81 and
+              base_d["summary"]["would_execute"] == 29,
+              "default relative plan changed: %r" % (base_d.get("summary"),))
+        base_names = {e["name"]: e.get("status") for e in base_d["plan"]}
+        plans = {}
+        affected_run = [
+            "macs2_callpeak_S1", "macs2_callpeak_S2",
+            "homer_annotatepeaks_S1", "homer_annotatepeaks_S2",
+            "frip_score_S1", "frip_score_S2",
+            "bedtools_genomecov_S1", "bedtools_genomecov_S2",
+            "ucsc_bedgraphtobigwig_S1", "ucsc_bedgraphtobigwig_S2",
+            "deeptools_plots_S1", "deeptools_plots_S2",
+            "plotfingerprint_S1", "plotfingerprint_S2",
+        ]
+        affected_present = [
+            "homer_annotatepeaks_gff_S1", "homer_annotatepeaks_gff_S2",
+            "qce::multiqc_custom_peaks_S1", "qce::multiqc_custom_peaks_S2",
+            "pe::bedtools_genomecov_pe_S1", "pe::bedtools_genomecov_pe_S2",
+            "pe::plotfingerprint_pe_S1", "pe::plotfingerprint_pe_S2",
+        ]
+        for label, out in (("inside", abs_out), ("external", ext_out)):
+            if label == "external":
+                # pre-existing MultiQC output dirs must be replaced cleanly
+                # without an absolute rm -rf (E011) and without stale files
+                stale = Path(ext_out) / "multiqc" / "multiqc_data"
+                stale.mkdir(parents=True, exist_ok=True)
+                (stale / "stale.txt").write_text("STALE\n")
+            p, d = sb.dry_run_json("--arg", "out_dir=" + out)
+            check(p.returncode == 0, "%s absolute out_dir dry-run failed: %s" %
+                  (label, p.stderr[-1000:]))
+            check(d.get("runnable") is not False,
+                  "%s absolute out_dir plan is not runnable" % label)
+            check(d.get("summary") == base_d.get("summary"),
+                  "%s absolute out_dir plan truncated/differs: %r vs %r" %
+                  (label, d.get("summary"), base_d.get("summary")))
+            check(not d.get("missing_inputs"),
+                  "%s absolute out_dir plan has missing inputs: %r" %
+                  (label, d.get("missing_inputs")))
+            plans[label] = d
+            names = {e["name"]: e.get("status") for e in d["plan"]}
+            check(names == base_names,
+                  "%s absolute out_dir rule plan differs from relative plan"
+                  % label)
+            for name in affected_run:
+                check(names.get(name) == "run",
+                      "%s absolute out_dir dropped/disabled %s (%r)" %
+                      (label, name, names.get(name)))
+            for name in affected_present:
+                check(name in names,
+                      "%s absolute out_dir plan dropped %s" % (label, name))
+            macs = next(e for e in d["plan"] if e["name"] == "macs2_callpeak_S1")
+            check(all(os.path.isabs(i) for i in macs["inputs_expanded"]) and
+                  all(i.startswith(out) for i in macs["inputs_expanded"]),
+                  "%s macs2 inputs not absolute under out_dir: %r" %
+                  (label, macs["inputs_expanded"]))
+            pic = next(e for e in d["plan"]
+                       if e["name"].startswith("picard_mergesamfiles")
+                       and e["name"].endswith("S1"))
+            pcmd = pic["command"]
+            check('case "' + out + '/bwa/library/S1.Lb.sorted.bam" in' in pcmd,
+                  "%s picard_mergesamfiles lost the absolute-safe case helper" % label)
+            check('ln -sf "$PWD/' + out not in pcmd,
+                  "%s picard_mergesamfiles still prefixes absolute out_dir with $PWD"
+                  % label)
+            mq = next(e for e in d["plan"] if e["name"] == "multiqc")
+            check("rm -rf " + out not in mq["command"],
+                  "%s multiqc still uses absolute rm -rf (E011): %s" %
+                  (label, mq["command"][-400:]))
+            check("( cd \"" + out + "/multiqc\" && rm -rf multiqc_data multiqc_plots )"
+                  in mq["command"],
+                  "%s multiqc missing workdir-relative guarded cleanup" % label)
+            check("ln -sfn \"$MQ_OUT\" \"$MQ_TMP/results\"" in mq["command"],
+                  "%s multiqc missing scratch results symlink for path_filters" % label)
+
+        # Gated branches must not drop input_groups rules under absolute
+        # out_dir either: GFF HOMER twin, paired twins, merged-replicate chain
+        gated = [
+            ("gff", ["--arg", "gtf=", "--arg", "gff=test/fixtures/genome/genes.gff"],
+             81, 30, ["homer_annotatepeaks_gff_S1", "homer_annotatepeaks_gff_S2",
+                      "macs2_callpeak_S1"]),
+            ("paired", ["--arg", "paired=true"], 81, 31,
+             ["pe::bedtools_genomecov_pe_S1", "pe::bedtools_genomecov_pe_S2",
+              "pe::plotfingerprint_pe_S1", "pe::plotfingerprint_pe_S2",
+              "macs2_callpeak_S1"]),
+            ("merged", ["--samples", "@test/fixtures/samples_replicates.csv",
+                        "--arg", "merged_samples=S1,S2",
+                        "--arg", "multiqc_custom_peaks=true"], 163, 79,
+             ["merge_replicates_S1", "merge_replicates_S2",
+              "macs2_callpeak_S1", "homer_annotatepeaks_S2",
+              "qce::multiqc_custom_peaks_S1"]),
+        ]
+        for label, extra, total, would, must_run in gated:
+            gout = str(sb.dir / ("gated_" + label))
+            p, d = sb.dry_run_json("--arg", "out_dir=" + gout, *extra)
+            check(p.returncode == 0, "%s gated abs dry-run failed: %s" %
+                  (label, p.stderr[-1000:]))
+            check(d.get("runnable") is not False, "%s gated abs plan not runnable" % label)
+            check(d["summary"]["total_rules"] == total and
+                  d["summary"]["would_execute"] == would,
+                  "%s gated abs plan wrong: %r" % (label, d.get("summary")))
+            gnames = {e["name"]: e.get("status") for e in d["plan"]}
+            for name in must_run:
+                check(gnames.get(name) == "run",
+                      "%s gated abs plan missing/dropped %s (%r)" %
+                      (label, name, gnames.get(name)))
+            if label == "gff":
+                check(gnames.get("homer_annotatepeaks_S1") == "skip",
+                      "gff abs plan should keep the gtf twin skipped")
+            if label == "merged":
+                mr = next(e for e in d["plan"] if e["name"] == "merge_replicates_S1")
+                rep_inputs = [i for i in mr["inputs_expanded"] if "_REP" in i]
+                check(len(rep_inputs) == 2 and
+                      all(os.path.isabs(i) and i.startswith(gout) for i in rep_inputs),
+                      "merged abs plan merge_replicates inputs wrong: %r" %
+                      mr["inputs_expanded"])
+
+        # Executed run 1: absolute out_dir INSIDE the workdir (default path)
+        sb.clear_calls()
+        p = sb.run("--rerun", "--arg", "out_dir=" + abs_out, timeout=300)
+        check(p.returncode == 0, "inside absolute out_dir run failed: %s" %
+              (p.stderr[-2000:] + p.stdout[-1000:]))
+        _check_outputs_exist(sb, plans["inside"], "inside absolute out_dir")
+        calls = sb.calls()
+        check(sum(1 for c in calls if c["tool"] == "macs2") == 2,
+              "inside abs run MACS2 call count wrong")
+        check(sum(1 for c in calls if c["tool"] == "annotatePeaks.pl") == 2,
+              "inside abs run HOMER call count wrong")
+        check(sum(1 for c in calls if c["tool"] == "intersectBed") == 2,
+              "inside abs run FRiP intersectBed call count wrong")
+        for s in ("S1", "S2"):
+            peak = Path(abs_out) / "bwa" / "merged_library" / "macs2" / "broad_peak" / (
+                s + ".mLb.clN_peaks.broadPeak")
+            check(peak.exists() and peak.stat().st_size > 0,
+                  "inside abs run missing peak set %s" % s)
+            frip = Path(abs_out) / "bwa" / "merged_library" / "macs2" / "broad_peak" / "qc" / (
+                s + ".FRiP.txt")
+            fields = frip.read_text().split() if frip.exists() else []
+            check(len(fields) == 2 and fields[0] == s and
+                  abs(float(fields[1]) - 0.01) < 1e-9,
+                  "inside abs run FRiP wrong for %s: %r" % (s, fields))
+            bigwig = Path(abs_out) / "bwa" / "merged_library" / "bigwig" / (
+                s + ".mLb.clN.bigWig")
+            check(bigwig.exists() and bigwig.stat().st_size > 0,
+                  "inside abs run missing bigWig %s" % s)
+        mq = Path(abs_out) / "multiqc" / "multiqc_data" / "scanned_files.txt"
+        check(mq.exists() and "S1.mLb.clN_peaks.broadPeak" in mq.read_text(),
+              "inside abs run MultiQC did not scan peaks")
+        # picard symlink under absolute out_dir resolves to its source
         src = Path(abs_out) / "bwa" / "library" / "S1.Lb.sorted.bam"
-        src.parent.mkdir(parents=True, exist_ok=True)
-        src.write_text("BAM\n")
-        r = run_rendered(sb, pic)
-        check(r.returncode == 0, "picard rendered command failed for abs out_dir: %s" % r.stderr)
-        link = Path(pic["outputs_expanded"][0])
-        check(link.is_symlink(), "picard_mergesamfiles did not publish a symlink under abs out_dir")
+        pic_abs = next(e for e in plans["inside"]["plan"]
+                       if e["name"].startswith("picard_mergesamfiles")
+                       and e["name"].endswith("S1"))
+        link = Path(pic_abs["outputs_expanded"][0])
+        check(link.is_symlink(), "inside abs run picard output is not a symlink: %s" % link)
         if link.is_symlink():
             target = os.readlink(str(link))
             check(os.path.isabs(target) and os.path.exists(target) and
                   Path(target).resolve() == src.resolve(),
-                  "picard symlink target does not resolve to abs source: %r" % target)
-        # mkarv branch (skip_ataqv=false): the plan reports missing peaks because
-        # oxo-flow 0.38 input_groups discovery does not match absolute producer
-        # outputs; the rendered mkarv shell itself must still be absolute-safe.
-        p2 = sb.run_engine("dry-run", "main.oxoflow", "--json",
-                           "--arg", "out_dir=" + abs_out,
-                           "--arg", "skip_ataqv=false", expect=None)
-        d2 = json.loads(p2.stdout)
-        mk = next(e for e in d2["plan"] if e["name"].startswith("qce::mkarv"))
-        mcmd = mk["command"]
-        check('case "$j" in' in mcmd and 'JABS="$j"' in mcmd,
-              "mkarv lost the absolute-safe case helper")
-        check('ln -sf "$PWD/$j" jsons/' not in mcmd,
-              "mkarv still prefixes absolute out_dir inputs with $PWD")
+                  "inside abs run picard symlink target wrong: %r" % target)
+
+        # Executed run 2: absolute out_dir OUTSIDE the workdir + mkarv branch
+        ext_p, ext_d = sb.dry_run_json("--arg", "out_dir=" + ext_out,
+                                       "--arg", "skip_ataqv=false")
+        check(ext_p.returncode == 0, "external ataqv dry-run failed: %s" %
+              ext_p.stderr[-1000:])
+        check(ext_d.get("runnable") is not False and
+              ext_d["summary"]["total_rules"] == 81 and
+              ext_d["summary"]["would_execute"] == 33,
+              "external ataqv plan wrong: %r %r" %
+              (ext_d.get("runnable"), ext_d.get("summary")))
+        sb.clear_calls()
+        p = sb.run("--rerun", "--arg", "out_dir=" + ext_out,
+                   "--arg", "skip_ataqv=false", timeout=300)
+        check(p.returncode == 0, "external absolute out_dir run failed: %s" %
+              (p.stderr[-2000:] + p.stdout[-1000:]))
+        _check_outputs_exist(sb, ext_d, "external absolute out_dir")
+        calls = sb.calls()
+        check(sum(1 for c in calls if c["tool"] == "macs2") == 2,
+              "external abs run MACS2 call count wrong")
+        check(sum(1 for c in calls if c["tool"] == "annotatePeaks.pl") == 2,
+              "external abs run HOMER call count wrong")
+        check(sum(1 for c in calls if c["tool"] == "intersectBed") == 2,
+              "external abs run FRiP intersectBed call count wrong")
         for s in ("S1", "S2"):
-            q = Path(abs_out) / "bwa" / "merged_library" / "ataqv" / "broad_peak" / (s + ".ataqv.json")
-            q.parent.mkdir(parents=True, exist_ok=True)
-            q.write_text('{"name": "%s"}\n' % s)
-        r = run_cmd(mcmd)
-        check(r.returncode == 0, "mkarv rendered command failed for abs out_dir: %s" % r.stderr)
-        html = Path(abs_out) / "bwa" / "merged_library" / "ataqv" / "broad_peak" / "html" / "index.html"
-        check(html.is_file() and html.stat().st_size > 0,
-              "mkarv did not publish html/index.html under abs out_dir")
-        mk_calls = [c for c in sb.calls() if c["tool"] == "mkarv"]
+            frip = Path(ext_out) / "bwa" / "merged_library" / "macs2" / "broad_peak" / "qc" / (
+                s + ".FRiP.txt")
+            fields = frip.read_text().split() if frip.exists() else []
+            check(len(fields) == 2 and fields[0] == s and
+                  abs(float(fields[1]) - 0.01) < 1e-9,
+                  "external abs run FRiP wrong for %s: %r" % (s, fields))
+        mk_calls = [c for c in calls if c["tool"] == "mkarv"]
         check(mk_calls and sorted(mk_calls[-1]["extra"].split("jsons=", 1)[-1].split(",")) ==
               ["S1.ataqv.json", "S2.ataqv.json"],
-              "mkarv did not receive both ataqv JSONs: %r" % mk_calls)
+              "external abs run mkarv did not receive both ataqv JSONs: %r" % mk_calls)
+        html = Path(ext_out) / "bwa" / "merged_library" / "ataqv" / "broad_peak" / "html" / "index.html"
+        check(html.is_file() and html.stat().st_size > 0,
+              "external abs run mkarv did not publish html/index.html")
         for s in ("S1", "S2"):
             jlink = sb.repo / "jsons" / (s + ".ataqv.json")
             check(jlink.is_symlink() and os.path.isabs(os.readlink(str(jlink))),
-                  "mkarv jsons link is not absolute: %s" % jlink)
-        # mutation: restoring the old $PWD prefix breaks both rules
+                  "external abs run mkarv jsons link is not absolute: %s" % jlink)
+        stale_after = Path(ext_out) / "multiqc" / "multiqc_data" / "stale.txt"
+        check(not stale_after.exists(),
+              "external abs run multiqc cleanup left stale data-dir file")
+        mq = Path(ext_out) / "multiqc" / "multiqc_data" / "scanned_files.txt"
+        check(mq.exists() and "S1.mLb.clN_peaks.broadPeak" in mq.read_text(),
+              "external abs run MultiQC did not scan peaks")
+
+        # mutation: the old $PWD-prefix symlink logic breaks both rules
+        cmd = pic_abs["command"]
         old_pic = re.sub(
             r'case "[^"]+" in\n    /\*\) SRC="[^"]+" ;;\n    \*\)  SRC="[^"]+" ;;\nesac\n'
             r'ln -sf "\$SRC" "([^"]+)"',
             r'ln -sf "$PWD/' + abs_out + r'/bwa/library/S1.Lb.sorted.bam" \1',
             cmd)
         check(old_pic != cmd, "picard old-logic mutation did not match")
-        link.unlink()
+        if link.is_symlink() or link.exists():
+            link.unlink()
         r = run_cmd(old_pic)
         check(r.returncode != 0 and "dangling symlink" in (r.stdout + r.stderr),
               "old picard $PWD prefix unexpectedly succeeded with abs out_dir")
+        mk_abs = next(e for e in ext_d["plan"] if e["name"].startswith("qce::mkarv"))
+        mcmd = mk_abs["command"]
+        check('case "$j" in' in mcmd and 'JABS="$j"' in mcmd,
+              "mkarv lost the absolute-safe case helper")
+        check('ln -sf "$PWD/$j" jsons/' not in mcmd,
+              "mkarv still prefixes absolute out_dir inputs with $PWD")
         old_mk = re.sub(
             r'    case "\$j" in\n        /\*\) JABS="\$j" ;;\n        \*\)  JABS="\$PWD/\$j" ;;\n    esac\n'
             r'    ln -sf "\$JABS" jsons/',
@@ -808,6 +991,21 @@ def test_absolute_out_dir_and_frip_scratch():
             j.unlink()
         r = run_cmd(old_mk)
         check(r.returncode != 0, "old mkarv $PWD prefix unexpectedly succeeded with abs out_dir")
+
+        # mutation: removing the zero-width **/ glob prefix reproduces the
+        # engine 0.38 silent plan truncation on a clean absolute out_dir tree
+        fresh_out = str(sb.dir / "mut_abs_results")
+        mutate_file(sb, "main.oxoflow", [
+            ('pattern = "**/{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample"',
+             'pattern = "{config.out_dir}/bwa/merged_library/{sample}.mLb.clN.sorted.bam", group_by = "sample"'),
+        ])
+        pm, dm = sb.dry_run_json("--arg", "out_dir=" + fresh_out)
+        check(pm.returncode == 0, "mutated pre-fix absolute dry-run failed")
+        mut_names = {e["name"] for e in dm.get("plan", [])}
+        check("macs2_callpeak_S1" not in mut_names and
+              dm["summary"]["total_rules"] < 81,
+              "mutating the **/ prefix did not reproduce the truncated plan: %r" %
+              (dm.get("summary"),))
     finally:
         sb.cleanup()
 
@@ -845,6 +1043,93 @@ def test_absolute_out_dir_and_frip_scratch():
         sb.cleanup()
 
 
+def test_macs2_stale_clear_before_early_exits():
+    """MACS2's stale declared peaks must be removed at shell start, before the
+    narrow_peak rejection and the missing-khmer-estimate failure exit. Runs
+    the rendered shells directly (no engine rollback), so the old order is
+    observable on every platform; the old-logic mutation moves the rm block
+    back after the early exits and must leave stale peaks behind."""
+    sb = R.Sandbox("macs2-early")
+    try:
+        def shell_run(cmd):
+            return subprocess.run(["bash", "-c", cmd], cwd=sb.repo, env=sb.env(),
+                                  capture_output=True, text=True, timeout=60)
+
+        def write_stale(outs):
+            for out in outs:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_text("STALE\n")
+
+        def old_logic_cmd(cmd):
+            rm = re.search(r"(?ms)^rm -f .*?\.xls\n", cmd)
+            check(rm is not None, "rendered macs2 shell has no stale rm block")
+            if rm is None:
+                return cmd
+            moved = cmd.replace(rm.group(0), "", 1)
+            check("macs2 \\\n" in moved, "rendered macs2 shell has no macs2 command")
+            return moved.replace("macs2 \\\n", rm.group(0) + "macs2 \\\n", 1)
+
+        # 1) narrow_peak rejection path
+        pn, dn = sb.dry_run_json("--arg", "narrow_peak=true")
+        check(pn.returncode == 0, "narrow_peak dry-run failed")
+        nentry = next(e for e in dn["plan"] if e["name"] == "macs2_callpeak_S1")
+        ncmd = nentry["command"]
+        check(ncmd.index("rm -f ") < ncmd.index('if [ "true" = "true" ]'),
+              "macs2 rendered shell clears stale peaks after the narrow_peak guard")
+        nouts = [sb.repo / o for o in nentry["outputs_expanded"]]
+        write_stale(nouts)
+        r = shell_run(ncmd)
+        check(r.returncode != 0 and "narrow_peak=true is not supported" in
+              (r.stdout + r.stderr),
+              "narrow_peak rendered shell did not reject: %s" % r.stderr)
+        check(not any(o.exists() for o in nouts),
+              "stale peaks survived the narrow_peak early exit: %r" %
+              [str(o) for o in nouts if o.exists()])
+        old_cmd = old_logic_cmd(ncmd)
+        check(old_cmd != ncmd, "narrow_peak old-logic mutation did not match")
+        write_stale(nouts)
+        r = shell_run(old_cmd)
+        check(r.returncode != 0 and "narrow_peak=true is not supported" in
+              (r.stdout + r.stderr),
+              "mutated old narrow_peak shell did not reject")
+        check(all(o.exists() and o.read_text() == "STALE\n" for o in nouts),
+              "old narrow_peak logic mutation unexpectedly cleared stale peaks")
+
+        # 2) missing khmer genome-size estimate path (config.macs_gsize="")
+        wf = R.workflow_copy(sb, ".macs-khmer-early.oxoflow", [
+            ('macs_gsize = "2.7e9"', 'macs_gsize = ""'),
+        ])
+        pk, dk = sb.dry_run_json(workflow=wf)
+        check(pk.returncode == 0, "khmer-missing dry-run failed")
+        kentry = next(e for e in dk["plan"] if e["name"] == "macs2_callpeak_S1")
+        kcmd = kentry["command"]
+        check("missing khmer genome-size estimate" in kcmd,
+              "khmer-missing rendered shell lacks the estimate check")
+        kmers = sb.repo / "results" / "genome" / "kmers.txt"
+        if kmers.exists():
+            kmers.unlink()
+        kouts = [sb.repo / o for o in kentry["outputs_expanded"]]
+        write_stale(kouts)
+        r = shell_run(kcmd)
+        check(r.returncode != 0 and "missing khmer genome-size estimate" in
+              (r.stdout + r.stderr),
+              "khmer-missing rendered shell did not fail closed: %s" % r.stderr)
+        check(not any(o.exists() for o in kouts),
+              "stale peaks survived the khmer-missing early exit: %r" %
+              [str(o) for o in kouts if o.exists()])
+        old_kcmd = old_logic_cmd(kcmd)
+        check(old_kcmd != kcmd, "khmer old-logic mutation did not match")
+        write_stale(kouts)
+        r = shell_run(old_kcmd)
+        check(r.returncode != 0 and "missing khmer genome-size estimate" in
+              (r.stdout + r.stderr),
+              "mutated old khmer shell did not fail closed")
+        check(all(o.exists() and o.read_text() == "STALE\n" for o in kouts),
+              "old khmer logic mutation unexpectedly cleared stale peaks")
+    finally:
+        sb.cleanup()
+
+
 def main():
     R.failures.clear()
     for fn in (test_reference_readonly_and_old_mutation,
@@ -857,7 +1142,8 @@ def main():
                test_keep_flag_branch_matrix_and_mutation,
                test_sort_stats_stale_empty_and_mutations,
                test_orphan_rule_stale_empty_and_mutations,
-               test_absolute_out_dir_and_frip_scratch):
+               test_absolute_out_dir_and_frip_scratch,
+               test_macs2_stale_clear_before_early_exits):
         try:
             fn()
         except Exception as exc:  # noqa: BLE001

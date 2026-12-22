@@ -1064,6 +1064,29 @@ def main():
     check("insert-size distributions" not in readme,
           "README still lists nonexistent insert-size distributions output")
 
+    # T4 regression guard: the gunzip branch rules (gunzip_gtf,
+    # gunzip_gene_bed, gunzip_tss_bed) declare their outputs ON committed
+    # fixture paths. If checkout ordering or a fixture regeneration leaves
+    # an uncompressed fixture newer than its .gz source, the engine's
+    # freshness gate plans those rules as up-to-date on a fresh clone and
+    # the "gunzip_*  [run:" dry-run assertions fail. test/run.sh must
+    # normalize the fixture mtimes (make each .gz source the newest copy)
+    # before the first gunzip-branch dry-run.
+    run_sh = read(os.path.join(ROOT, "test", "run.sh"))
+    touch_idx = run_sh.find("touch -c test/fixtures/genome/genes.gtf.gz")
+    check(touch_idx != -1,
+          "test/run.sh must normalize fixture mtimes (touch -c the .gz sources) "
+          "so the gunzip branch dry-runs cannot be skipped as up-to-date")
+    if touch_idx != -1:
+        touch_block = run_sh[touch_idx:touch_idx + 300]
+        for gz in ("gene.bed.gz", "tss.bed.gz"):
+            check("test/fixtures/genome/%s" % gz in touch_block,
+                  "fixture mtime normalization must also cover %s" % gz)
+        first_gunzip_dryrun = run_sh.find("/tmp/oxo-dryrun-refgunzip-")
+        check(first_gunzip_dryrun == -1 or touch_idx < first_gunzip_dryrun,
+              "fixture mtime normalization must run before the first "
+              "gunzip-branch dry-run")
+
     if errors:
         for error in errors:
             sys.stderr.write("FAIL: %s\n" % error)

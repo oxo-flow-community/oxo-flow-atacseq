@@ -33,6 +33,23 @@ echo "==> Output preservation safety checks"
 bash test/preserve_outputs_test.sh
 rm -rf results .oxo-flow logs
 
+# Fixture mtime normalization (fresh-clone flake): the PREPARE_GENOME gunzip
+# rules declare their decompressed outputs ON committed fixture paths
+# (gunzip_gtf -> config.gtf = test/fixtures/genome/genes.gtf;
+# gunzip_gene_bed / gunzip_tss_bed -> config.gene_bed / config.tss_bed =
+# test/fixtures/genome/gene.bed / tss.bed). If checkout order or a fixture
+# regeneration leaves an uncompressed fixture newer than its .gz source, the
+# engine's freshness gate plans those rules as up-to-date and the
+# "gunzip_*  [run:" branch assertions below fail on a fresh clone. Make the
+# .gz sources the newest copies so every gunzip branch really schedules,
+# deterministically, on any host. -c never creates files, so the stub
+# sandbox that re-runs this suite (preserve_outputs_test.sh) stays a no-op
+# when it does not ship fixtures. (untar_bwa_index is unaffected: its
+# outputs live under results/, which the suite just cleaned.)
+touch -c test/fixtures/genome/genes.gtf.gz \
+         test/fixtures/genome/gene.bed.gz \
+         test/fixtures/genome/tss.bed.gz
+
 echo "==> static contract checks (offline)"
 # Strict-mode coverage, pipeline/output guards, mito_filter pipeline,
 # metadata scope/rule_count + schema, branch gate defaults and README claims.

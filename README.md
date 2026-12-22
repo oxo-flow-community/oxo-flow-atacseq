@@ -30,7 +30,8 @@ Picard metrics, ataqv, IGV, R QC plots — are ported as **when-gated
 branches** (see [Gated branches](#gated-branches)); each activates only
 when its config key is set, so the default plan is unchanged. The
 default path is live-verified; gated branches are executed offline with
-deterministic stubs in `test/run_branches.py` (see Test), not part of the
+deterministic stubs in `test/run_branches.py` and
+`test/test_audit_fixes.py` (see Test), not part of the
 default live run.
 
 ## Installation
@@ -388,7 +389,7 @@ needs `skip_deseq2_qc = false`, and merged replicates need declared
 `_REP\d+` samples plus `merged_samples`). See
 [Known divergences](#known-divergences).
 
-**Verification scope**: the default single-end `aligner=bwa` path (15 rules, 29 rule instances on the fixture cohort) is live-verified. The non-default branches (38 non-default rule names, including `merge_replicates`) are ported and executed offline with deterministic stubs in `test/run_branches.py` (see Test); they are not part of the default live run. Enable them with their config keys, e.g. `oxo-flow run main.oxoflow --arg skip_picard_metrics=false --arg skip_igv=false`; a per-run profile can be passed with `--profile <name>` using a profile file you provide.
+**Verification scope**: the default single-end `aligner=bwa` path (15 rules, 29 rule instances on the fixture cohort) is live-verified. The non-default branches (38 non-default rule names, including `merge_replicates`) are ported and executed offline with deterministic stubs in `test/run_branches.py` and `test/test_audit_fixes.py` (see Test; the `config_path_guard` branch, for example, is exercised in `test/test_audit_fixes.py`); they are not part of the default live run. Enable them with their config keys, e.g. `oxo-flow run main.oxoflow --arg skip_picard_metrics=false --arg skip_igv=false`; a per-run profile can be passed with `--profile <name>` using a profile file you provide.
 
 ## Fidelity
 
@@ -702,7 +703,8 @@ flags (executed) and the full skip-matrix plans (dry-run), gated branches
 (paired, aligners, khmer, prepare_reference, gunzip/GFF twins,
 mito/blacklist, IGV, ataqv/mkarv, consensus/DESeq2, merged replicates),
 stale-output/failure/rerun cases and numeric/structural assertions;
-`test/test_audit_fixes.py` adds abs-path and scratch/FRiP checks. Stubs
+`test/test_audit_fixes.py` adds abs-path, scratch/FRiP and config-path-guard
+(dependency-injection) checks. Stubs
 validate their inputs and log invocations; they do not implement the
 bioinformatics algorithms.
 

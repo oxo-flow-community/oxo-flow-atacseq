@@ -60,7 +60,7 @@ output = [
     "{config.out_dir}/bwa/merged_library/picard_metrics/pdf/{sample}.mLb.clN.CollectMultipleMetrics.quality_by_cycle.pdf",
     "{config.out_dir}/bwa/merged_library/picard_metrics/pdf/{sample}.mLb.clN.CollectMultipleMetrics.read_length_histogram.pdf",
 ]
-description = "PICARD_COLLECTMULTIPLEMETRICS: alignment/insert-size/quality metrics + PDFs on the filtered BAM (upstream MERGED_LIBRARY_PICARD_COLLECTMULTIPLEMETRICS; picard 3.0.0; SE only — the PE variant over the flT bam is not ported)"
+description = "PICARD_COLLECTMULTIPLEMETRICS: alignment/quality metrics + PDFs on the filtered BAM (upstream MERGED_LIBRARY_PICARD_COLLECTMULTIPLEMETRICS; picard 3.0.0; SE only — the PE variant over the flT bam is not ported)"
 shell = """
 set -euo pipefail
 XMX=$(( {config.picard_xmx_gb} * 1024 ))

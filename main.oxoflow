@@ -8,7 +8,7 @@
 #   config.prepare_reference=true       build BWA index + chrom sizes (modules/reference.oxoflow)
 #   config.macs_gsize=""                auto-estimate genome size with khmer at config.read_length (modules/reference.oxoflow)
 #   config.mito_name / raw_blacklist    mitochondrial filtering (modules/mito_filter.oxoflow)
-#   config.skip_consensus_peaks=false   consensus peaks/DESeq2 (modules/consensus.oxoflow)
+#   config.skip_consensus_peaks=false   consensus peaks (add skip_deseq2_qc=false for DESeq2; modules/consensus.oxoflow)
 #   config.skip_preseq=false            preseq complexity extrapolation
 #   config.skip_picard_metrics=false    Picard CollectMultipleMetrics
 #   config.skip_ataqv=false             ATAQV + mkarv reports
@@ -59,12 +59,12 @@ narrow_peak = false
 broad_cutoff = 0.1              # fraction (0-1); MACS2 --broad-cutoff
 fragment_size = 200             # bp; expected fragment size
 fingerprint_bins = 500000       # bins; deepTools plotFingerprint bin count
-min_trimmed_reads = 10000       # reads; minimum trimmed reads per sample
+min_trimmed_reads = 10000       # unused/not ported (upstream param kept for config compatibility; no sample filtering)
 keep_dups = false
 keep_multi_map = false
-save_trimmed = false
+save_trimmed = false            # unused/not ported (trimgalore always publishes trimmed FASTQs)
 skip_fastqc = false
-skip_qc = false
+skip_qc = false                 # upstream param; in this port it only suppresses fastqc
 skip_trimming = false
 skip_plot_profile = false
 skip_plot_fingerprint = false

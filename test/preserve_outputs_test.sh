@@ -619,13 +619,65 @@ case "$cmd" in
                 exit 0
                 ;;
             *.mito-test-tmp.oxoflow)
-                echo "  1. genome_blacklist_regions  [run: stub]"
+                echo "Plan: would run: 30 | skip: 51 | completed: 0"
+                echo "  1. mito::genome_blacklist_regions  [run: stub]"
                 echo "  2. bamtools_filter_cohort_S1  [run: stub]"
                 exit 0
                 ;;
             *.refuntar-test-tmp.oxoflow)
                 echo "  1. untar_bwa_index  [run: stub]"
                 echo "  2. bwa_mem_cohort_S1  [run: stub]"
+                exit 0
+                ;;
+            *.cons-gff-test-tmp.oxoflow)
+                echo "Plan: would run: 33 | skip: 48 | completed: 0"
+                echo "  1. cons::macs2_consensus  [run: stub]"
+                echo "  2. cons::homer_annotatepeaks_consensus  [skip: when condition false]"
+                echo "  3. cons::homer_annotatepeaks_consensus_gff  [run: stub]"
+                exit 0
+                ;;
+        esac
+        case "$*" in
+            *"skip_consensus_peaks=false"*"skip_deseq2_qc=false"*)
+                echo "Plan: would run: 33 | skip: 48 | completed: 0"
+                echo "  1. cons::macs2_consensus  [run: stub]"
+                echo "  2. cons::homer_annotatepeaks_consensus  [run: stub]"
+                echo "  3. cons::subread_featurecounts  [run: stub]"
+                echo "  4. cons::deseq2_qc  [run: stub]"
+                exit 0
+                ;;
+            *"skip_consensus_peaks=false"*"skip_peak_annotation=true"*)
+                echo "Plan: would run: 29 | skip: 52 | completed: 0"
+                echo "  1. cons::macs2_consensus  [run: stub]"
+                echo "  2. cons::subread_featurecounts  [run: stub]"
+                echo "  3. cons::homer_annotatepeaks_consensus  [skip: when condition false]"
+                echo "  4. cons::homer_annotatepeaks_consensus_gff  [skip: when condition false]"
+                exit 0
+                ;;
+            *"skip_consensus_peaks=false"*)
+                echo "Plan: would run: 32 | skip: 49 | completed: 0"
+                echo "  1. cons::macs2_consensus  [run: stub]"
+                echo "  2. cons::homer_annotatepeaks_consensus  [run: stub]"
+                echo "  3. cons::subread_featurecounts  [run: stub]"
+                echo "  4. cons::homer_annotatepeaks_consensus_gff  [skip: when condition false]"
+                echo "  5. cons::deseq2_qc  [skip: when condition false]"
+                exit 0
+                ;;
+            *"skip_merge_replicates=true"*)
+                echo "Plan: would run: 57 | skip: 92 | completed: 0"
+                echo "  1. merge_replicates_S1  [skip: when condition false]"
+                echo "  2. merge_replicates_S2  [skip: when condition false]"
+                exit 0
+                ;;
+            *"mito_name=chrM"*)
+                echo "Plan: would run: 30 | skip: 51 | completed: 0"
+                echo "  1. mito::genome_blacklist_regions  [run: stub]"
+                echo "  2. bamtools_filter_cohort_S1  [run: stub]"
+                exit 0
+                ;;
+            *"min_trimmed_reads=999999"*"save_trimmed=true"*)
+                echo "Plan: would run: 29 | skip: 52 | completed: 0"
+                echo "  1. trimgalore_cohort_S1  [run: stub]"
                 exit 0
                 ;;
         esac

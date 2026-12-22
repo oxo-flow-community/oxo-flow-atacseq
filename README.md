@@ -185,38 +185,93 @@ Merged-replicate analysis is described under
 
 ### Outputs and QC
 
-Representative deliverables under `out_dir` (default `results/`):
+Representative deliverables under `out_dir` (paths below use the default
+`out_dir = "results"`):
 
-- `fastqc/`, `trimgalore/` — read QC and trimmed FASTQs; `bamqc/` or
-  `samtools/` stats and `picard_metrics/` when enabled.
-- `bwa/` (or the aligner's BAM path) — sorted/deduplicated/filtered BAMs,
-  bigWig tracks, deepTools profile/heatmap/fingerprint plots, and `qc/`
-  FRiP/peak-count/HOMER annotation tables.
-- `macs2/` — broad peaks (`*_peaks.broadPeak`, `.xls`, `.pdf`) and QC
-  summaries; `consensus/` and `deseq2/` for consensus/DESeq2 when enabled;
-  `ataqv/`, `preseq/`, `igv/` and `multiqc/` for the gated QC branches.
-- `multiqc/multiqc_report.html` (+ `multiqc_data/`, `multiqc_plots/`) —
-  combined report; merged-replicate outputs under the corresponding
-  merged-sample names when `merged_samples` is set.
+- `results/fastqc/` and `results/trimgalore/` — raw FastQC reports and
+  Trim Galore QC/logs plus the trimmed FASTQs
+  (`results/trimgalore/{sample}_trimmed.fq.gz` for single-end;
+  `results/trimgalore/{sample}_1_val_1.fq.gz` and
+  `results/trimgalore/{sample}_2_val_2.fq.gz` for paired-end), which
+  `trimgalore` always publishes (see Known divergences).
+- `results/bwa/library/` — per-sample alignment BAMs and
+  `results/bwa/library/samtools_stats/` (`.stats`, `.flagstat`,
+  `.idxstats`); alternative aligners also write their BAMs there and logs
+  under `results/bwa/library/log/`.
+- `results/bwa/merged_library/` — merged/deduplicated/filtered BAMs
+  (`{sample}.mLb.clN.sorted.bam`),
+  `results/bwa/merged_library/samtools_stats/`, and Picard
+  mark-duplicate metrics in `results/bwa/merged_library/picard_metrics/`;
+  that directory also holds the `CollectMultipleMetrics` metrics tables
+  and `results/bwa/merged_library/picard_metrics/pdf/` PDFs when
+  `skip_picard_metrics = false` (SE only). Merged pseudo-sample files for
+  `_REP\d+` groups appear under the merged base names when
+  `merged_samples` is set and `skip_merge_replicates = false`.
+- `results/bwa/merged_library/bigwig/` (bedGraph, bigWig, `scale/`),
+  `results/bwa/merged_library/deeptools/plotprofile/` (profile/heatmap
+  PDFs and matrices), and
+  `results/bwa/merged_library/deeptools/plotfingerprint/` (PDF plus
+  raw-counts and qcmetrics tables) — default QC tracks/plots;
+  `deeptools_plots` is skipped when `skip_plot_profile = true`, and
+  `plotfingerprint` when `skip_plot_fingerprint = true`.
+- `results/bwa/merged_library/macs2/broad_peak/` — broad-peak calls
+  (`{sample}.mLb.clN_peaks.broadPeak`,
+  `{sample}.mLb.clN_peaks.gappedPeak`, `{sample}.mLb.clN_peaks.xls`; no
+  `.pdf` is a `macs2_callpeak` output) and HOMER annotation
+  (`results/bwa/merged_library/macs2/broad_peak/{sample}.mLb.clN_peaks.annotatePeaks.txt`).
+  `results/bwa/merged_library/macs2/broad_peak/qc/` holds FRiP scores
+  (`{sample}.FRiP.txt`), peak-count/FRiP MultiQC TSVs when
+  `multiqc_custom_peaks = true`, and the MACS2/HOMER R QC summaries and
+  plots (`macs2_peak.mLb.clN.*`, `macs2_annotatePeaks.mLb.clN.*`) when
+  `skip_peak_qc = false` (and `skip_peak_annotation = false`).
+  `results/bwa/merged_library/macs2/broad_peak/consensus/` (consensus
+  BED/SAF/boolean matrix/UpSet PDF and featureCounts) runs when
+  `skip_consensus_peaks = false` with ≥ 2 samples, and
+  `results/bwa/merged_library/macs2/broad_peak/consensus/deseq2/`
+  additionally requires `skip_deseq2_qc = false`.
+- Gated QC branches: `results/bwa/merged_library/preseq/` when
+  `skip_preseq = false`; `results/bwa/merged_library/ataqv/broad_peak/`
+  (`{sample}.ataqv.json`, `html/index.html`) when `skip_ataqv = false`
+  (SE only); `results/igv/broad_peak/` sessions/lists when
+  `skip_igv = false`.
+- `results/genome/` — reference-preparation outputs when their branches
+  run: `genome.fa.include_regions.bed` (mitochondrial/blacklist filter),
+  `kmers.txt` (khmer genome-size estimate), `genome.fa.autosomes.txt`
+  (ataqv), `index/ref.gtf` (GFFREAD), and
+  `results/genome/index/bwa/` (`index.fa.{amb,ann,bwt,pac,sa}` from
+  `prepare_reference` or `bwa_index_src`).
+- `results/multiqc/multiqc_report.html` (+ `multiqc_data/`,
+  `multiqc_plots/`) — combined report, skipped when
+  `skip_multiqc = true`.
 
 **QC checklist before interpreting peaks:**
 
-- **Library quality:** FastQC/Trim Galore, duplication/Picard metrics,
-  fragment-size and insert-size distributions, preseq complexity.
-- **Signal enrichment:** FRiP scores, peak counts, MACS2 QC plots, deepTools
-  fingerprint/profile/heatmap, and read distribution across TSS.
-- **Controls/mito:** confirm blacklist/include-region semantics (empty
-  `blacklist` disables `-L`), mitochondrial filtering options
-  (`mito_name`/`raw_blacklist`), and that peak calls use the intended
-  input/control samples.
-- **Replicates/consensus:** replicate correlation, consensus peak counts and
-  DESeq2 QC when enabled; merged-replicate runs must set `merged_samples`.
+- **Library quality:** FastQC/Trim Galore, Picard mark-duplicate and
+  alignment/quality metrics (`skip_picard_metrics = false` for
+  `CollectMultipleMetrics`), and preseq complexity
+  (`skip_preseq = false`).
+- **Signal enrichment:** FRiP scores, peak counts, MACS2/HOMER R QC plots
+  (`skip_peak_qc = false`), deepTools fingerprint/profile/heatmap, and
+  read distribution across TSS.
+- **Mitochondrial filtering / blacklist:** confirm `blacklist` include-
+  region semantics (empty disables `-L`) or `raw_blacklist` and/or
+  `mito_name` (either key alone activates
+  `mito::genome_blacklist_regions`; `mito_name` drops chrM unless
+  `keep_mito = true`). **No control/input-sample channel is supported:**
+  peak calling is treatment-only (`macs2_callpeak` passes `--treatment`
+  only, with no `--control`); this is a port limitation.
+- **Replicates/consensus:** DESeq2 sample-distance/PCA QC is the only
+  replicate-clustering output and requires `skip_consensus_peaks = false`
+  AND `skip_deseq2_qc = false` with ≥ 2 samples; consensus peak counts and
+  featureCounts require `skip_consensus_peaks = false` (≥ 2 samples).
+  These branches are off on the default path. Merged-replicate runs must
+  set `merged_samples` and leave `skip_merge_replicates = false`.
 
 ### Configuration
 
 All 54 `[config]` keys are listed below with defaults and units/allowed
-values; see the Gated branches table for which keys switch optional branches
-on.
+values; see the Gated branches table for the keys that enable optional
+branches and for the corresponding rule lists.
 
 #### Reference inputs and preparation
 
@@ -236,7 +291,7 @@ on.
 | `chrom_sizes` | "test/fixtures/genome/genome.fa.sizes" | path; chromosome sizes file |
 | `blacklist` | (empty) | path; optional include-regions BED (ENCODE blacklist + chrM complement); empty disables `-L` filtering |
 | `prepare_reference` | false | bool; build BWA index + chrom sizes from `reference` (also gates `ref::config_path_guard`) |
-| `raw_blacklist` | (empty) | path; raw blacklist BED complemented into include-regions by `mito::genome_blacklist_regions` (with `mito_name`) |
+| `raw_blacklist` | (empty) | path; raw blacklist BED; with `raw_blacklist` and/or `mito_name` set, `mito::genome_blacklist_regions` builds include-regions (complement of the raw blacklist over `chrom_sizes`, or the full genome if unset) and drops chrM when `mito_name` is set unless `keep_mito=true`; either key alone activates the rule |
 | `mito_name` | (empty) | string; mitochondrial contig name (e.g. `chrM`); enables mitochondrial filtering (needs `chrom_sizes`) |
 | `keep_mito` | false | bool; keep mitochondrial reads when `mito_name` is set |
 | `bowtie2_index` | (empty) | path prefix; Bowtie2 index (required for `aligner="bowtie2"`) |
@@ -251,7 +306,7 @@ on.
 | `raw_dir` | "test/fixtures/raw" | directory; single-end reads `<raw_dir>/<sample>.fastq.gz`; paired mode `<sample>_1.fastq.gz`/`_2.fastq.gz` |
 | `paired` | false | bool; false = single-end (default), true = paired-end branch |
 | `multiqc_custom_peaks` | false | bool; emit MULTIQC_CUSTOM_PEAKS peak-count/FRiP TSVs |
-| `skip_merge_replicates` | false | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
+| `skip_merge_replicates` | false | bool; skip merged-replicate analysis even when `merged_samples` is set (see Gated branches; default false) |
 | `merged_samples` | (empty) | comma list; base names of `_REP\d+` replicate groups to merge (empty = none) |
 
 #### Peaks, QC and resources
@@ -265,10 +320,10 @@ on.
 | `broad_cutoff` | 0.1 | float; MACS2 `--broad-cutoff` fraction (0-1) |
 | `fragment_size` | 200 | int; expected fragment size (bp) |
 | `fingerprint_bins` | 500000 | int; number of bins for deepTools plotFingerprint |
-| `min_trimmed_reads` | 10000 | int; minimum trimmed reads per sample (samples below are dropped/fail-gated) |
+| `min_trimmed_reads` | 10000 | int; **unused/not ported** — accepted for upstream config compatibility only; no rule reads it, and low-depth samples are neither dropped nor failed |
 | `keep_dups` | false | bool; keep duplicate reads in BAMTools filtering |
 | `keep_multi_map` | false | bool; keep multi-mapping reads in BAMTools filtering |
-| `save_trimmed` | false | bool; publish trimmed FASTQ intermediates |
+| `save_trimmed` | false | bool; **unused/not ported** — accepted for upstream config compatibility only; `trimgalore` always publishes trimmed FASTQs regardless of this value |
 | `aligner` | "bwa" | `bwa` (default), `bowtie2`, `chromap`, `star` (alternate aligners single-end only) |
 | `min_reps_consensus` | 1 | int; minimum replicates for consensus peaks |
 | `deseq2_vst` | true | bool; variance stabilizing transformation for DESeq2 QC |
@@ -277,20 +332,20 @@ on.
 
 | key | default | allowed / units / notes |
 |---|---|---|
-| `skip_fastqc` | false | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_qc` | false | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_trimming` | false | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_plot_profile` | false | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_plot_fingerprint` | false | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_multiqc` | false | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_preseq` | true | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_picard_metrics` | true | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_ataqv` | true | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_igv` | true | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_consensus_peaks` | true | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_peak_qc` | true | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_deseq2_qc` | true | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
-| `skip_peak_annotation` | false | bool; skip this step (gates only its branch; default values listed in the Gated branches table) |
+| `skip_fastqc` | false | bool; skip raw `fastqc` (default false) |
+| `skip_qc` | false | bool; upstream compatibility flag; in this port it only suppresses raw `fastqc` (same gate as `skip_fastqc`; default false) |
+| `skip_trimming` | false | bool; skip `trimgalore`; aligners then read raw FASTQ (default false) |
+| `skip_plot_profile` | false | bool; skip the `deeptools_plots` profile/heatmap rule (default false) |
+| `skip_plot_fingerprint` | false | bool; skip `plotfingerprint`/`pe::plotfingerprint_pe` (default false) |
+| `skip_multiqc` | false | bool; skip `multiqc`/`pe::multiqc_pe` (default false) |
+| `skip_preseq` | true | bool; skip `qce::preseq_lcextrap` (default true; see Gated branches) |
+| `skip_picard_metrics` | true | bool; skip `qce::picard_collectmultiplemetrics` (default true; see Gated branches; SE only) |
+| `skip_ataqv` | true | bool; skip `qce::get_autosomes`/`qce::ataqv`/`qce::mkarv` (default true; see Gated branches; SE only) |
+| `skip_igv` | true | bool; skip `qce::igv` (default true; see Gated branches) |
+| `skip_consensus_peaks` | true | bool; skip consensus/featureCounts/DESeq2 branch (default true; see Gated branches) |
+| `skip_peak_qc` | true | bool; skip MACS2/HOMER R QC plots (default true; see Gated branches; also requires `skip_peak_annotation = false`) |
+| `skip_deseq2_qc` | true | bool; skip `cons::deseq2_qc` within the consensus branch (default true; see Gated branches) |
+| `skip_peak_annotation` | false | bool; skip HOMER annotation (default HOMER rules, consensus twins and their QC plots; see Gated branches; default false) |
 
 ## Gated branches
 
@@ -303,32 +358,38 @@ Nothing from a gated branch runs unless its key is set, and a
 |---|---|---|---|
 | `paired = true` | `false` | paired-end: `pe::fastqc_pe`, `pe::trimgalore_pe`, `pe::bwa_mem_pe`, `pe::bamtools_filter_pe`, `pe::pe_name_sort_remove_orphans`, `pe::bedtools_genomecov_pe`, `pe::plotfingerprint_pe`, `pe::multiqc_pe` (8) | PE input path + BAM_SORT_STATS_ORPHANS (name sort + orphan removal) |
 | `aligner = "bowtie2"` / `"chromap"` / `"star"` | `bwa` | `alt::bowtie2_align` / `alt::chromap_index` + `alt::chromap_align` / `alt::star_align` (4, SE only) | BOWTIE2_ALIGN / CHROMAP_INDEX + CHROMAP_CHROMAP / STAR_ALIGN |
-| `prepare_reference = true` or `aligner = "chromap"` | `false` | `ref::config_path_guard` (preflight, no output) | canonical collision guard before `bwa_index` / `custom_getchromsizes` / `chromap_index` |
-| `prepare_reference = true` | `false` | `ref::bwa_index`, `ref::custom_getchromsizes` (2) | BWA_INDEX, CUSTOM_GETCHROMSIZES (prepare_genome) |
+| `prepare_reference = true` or `aligner = "chromap"` | `false` | `ref::config_path_guard` (preflight, no output; Chromap branch is SE only) | canonical collision guard before `bwa_index` / `custom_getchromsizes` / `chromap_index` |
+| `prepare_reference = true` | `false` | `ref::bwa_index`, `ref::custom_getchromsizes` (2; `bwa_index` only when `aligner = "bwa"` and `bwa_index_src = ""`) | BWA_INDEX, CUSTOM_GETCHROMSIZES (prepare_genome) |
 | `macs_gsize = ""` | `2.7e9` | `ref::khmer_uniquekmers` (1) | KHMER_UNIQUEKMERS (prepare_genome — genome-size auto-estimate at `read_length`) |
 | `mito_name = "chrM"` or `raw_blacklist = "<bed>"` | `""` (and `raw_blacklist = ""`) | `mito::genome_blacklist_regions` (1) | GENOME_BLACKLIST_REGIONS (mitochondrial filtering) |
 | `skip_preseq = false` | `true` | `qce::preseq_lcextrap` (1) | PRESEQ_LCEXTRAP |
-| `skip_picard_metrics = false` | `true` | `qce::picard_collectmultiplemetrics` (1) | PICARD_COLLECTMULTIPLEMETRICS |
-| `skip_ataqv = false` | `true` | `qce::get_autosomes`, `qce::ataqv`, `qce::mkarv` (3) | GET_AUTOSOMES, ATAQV_ATAQV, ATAQV_MKARV |
-| `skip_peak_qc = false` | `true` | `qce::plot_macs2_qc`, `qce::plot_homer_annotatepeaks` (2) | PLOT_MACS2_QC, PLOT_HOMER_ANNOTATEPEAKS |
+| `skip_picard_metrics = false` | `true` | `qce::picard_collectmultiplemetrics` (1, SE only) | PICARD_COLLECTMULTIPLEMETRICS |
+| `skip_ataqv = false` | `true` | `qce::get_autosomes`, `qce::ataqv`, `qce::mkarv` (3, SE only) | GET_AUTOSOMES, ATAQV_ATAQV, ATAQV_MKARV |
+| `skip_peak_qc = false` | `true` | `qce::plot_macs2_qc`, `qce::plot_homer_annotatepeaks` (2; both also require `skip_peak_annotation = false`) | PLOT_MACS2_QC, PLOT_HOMER_ANNOTATEPEAKS |
 | `skip_igv = false` | `true` | `qce::igv` (1) | IGV |
 | `multiqc_custom_peaks = true` | `false` | `qce::multiqc_custom_peaks` (1) | MULTIQC_CUSTOM_PEAKS |
-| `skip_consensus_peaks = false` | `true` | `cons::macs2_consensus`, `cons::homer_annotatepeaks_consensus`, `cons::homer_annotatepeaks_consensus_gff`, `cons::subread_featurecounts`, `cons::deseq2_qc` (5, needs ≥ 2 samples) | MACS2_CONSENSUS_PEAKS, HOMER_ANNOTATEPEAKS, SUBREAD_FEATURECOUNTS, DESEQ2_QC |
-| `gtf_src` / `gff` (with `gtf` empty) / `gene_bed_src` / `tss_bed_src` / `bwa_index_src` | see Configuration | `ref::gunzip_gtf` / `ref::gffread` / `ref::gunzip_gene_bed` / `ref::gunzip_tss_bed` / `ref::untar_bwa_index` (5), plus the GFF HOMER twins `homer_annotatepeaks_gff` / `cons::homer_annotatepeaks_consensus_gff` (2) | GUNZIP_GTF, GFFREAD, GUNZIP_GENE_BED, GUNZIP_TSS_BED, UNTAR_BWA_INDEX, HOMER_ANNOTATEPEAKS (prepare_genome) |
-| `skip_peak_annotation = true` | `false` | turns the default HOMER annotation rules off | `params.skip_peak_annotation` |
+| `skip_consensus_peaks = false` | `true` | `cons::macs2_consensus`, `cons::homer_annotatepeaks_consensus` (GTF branch, default; the GFF twin `cons::homer_annotatepeaks_consensus_gff` runs instead when `gtf` is empty and `gff` is set — the HOMER twins are mutually exclusive), `cons::subread_featurecounts` (+3 rules; needs ≥ 2 samples; both HOMER consensus rules are off when `skip_peak_annotation = true`) | MACS2_CONSENSUS_PEAKS, HOMER_ANNOTATEPEAKS, SUBREAD_FEATURECOUNTS |
+| `skip_deseq2_qc = false` | `true` | `cons::deseq2_qc` (+1 rule, only when `skip_consensus_peaks = false`; needs ≥ 2 samples; +4 total with consensus) | DESEQ2_QC |
+| `merged_samples = "S1,S2"` with `skip_merge_replicates = false` | `merged_samples = ""` (`skip_merge_replicates = false`) | `merge_replicates` (1 rule, one instance per declared `_REP\d+` group) plus the merged pseudo-sample instances of the downstream chain (`macs2_callpeak`, `homer_annotatepeaks`, `frip_score`, bigWig, deepTools, `plotfingerprint`, `multiqc_custom_peaks`, MultiQC, IGV; consensus and sample-list-only QC stay per declared sample) | MERGED_REPLICATE_* analysis (see [Merged-replicate analysis](#merged-replicate-analysis)) |
+| `gtf_src` / `gff` (with `gtf` empty) / `gene_bed_src` / `tss_bed_src` / `bwa_index_src` | see Configuration | `ref::gunzip_gtf` / `ref::gffread` / `ref::gunzip_gene_bed` / `ref::gunzip_tss_bed` / `ref::untar_bwa_index` (5), plus the GFF HOMER twins `homer_annotatepeaks_gff` (annotation on) / `cons::homer_annotatepeaks_consensus_gff` (annotation and consensus on) (2) | GUNZIP_GTF, GFFREAD, GUNZIP_GENE_BED, GUNZIP_TSS_BED, UNTAR_BWA_INDEX, HOMER_ANNOTATEPEAKS (prepare_genome) |
+| `skip_peak_annotation = true` | `false` | turns off HOMER annotation (`homer_annotatepeaks`/GFF twin and the consensus HOMER twins), which also suppresses `qce::plot_homer_annotatepeaks` and (by its gate) `qce::plot_macs2_qc` | `params.skip_peak_annotation` |
 
 Where an upstream branch runs by default (`--save_reference`, ataqv,
 Picard metrics, IGV, consensus/DESeq2, R QC plots), this port ships it
-**off** so the default plan stays the minimal main path; enabling it is
-one config flag. See [Known divergences](#known-divergences).
+**off** so the default plan stays the minimal main path; enabling a
+branch normally takes one config flag (the consensus/DESeq2 branch also
+needs `skip_deseq2_qc = false`, and merged replicates need declared
+`_REP\d+` samples plus `merged_samples`). See
+[Known divergences](#known-divergences).
 
 **Verification scope**: the default single-end `aligner=bwa` path (15 rules, 29 rule instances on the fixture cohort) is live-verified. The non-default branches (38 non-default rule names, including `merge_replicates`) are ported and executed offline with deterministic stubs in `test/run_branches.py` (see Test); they are not part of the default live run. Enable them with their config keys, e.g. `oxo-flow run main.oxoflow --arg skip_picard_metrics=false --arg skip_igv=false`; a per-run profile can be passed with `--profile <name>` using a profile file you provide.
 
 ## Fidelity
 
 Ported with upstream defaults: `aligner=bwa`, single-end, `narrow_peak=false`
-(broad peaks), no control. One row per upstream process; steps not ported are
-listed with reasons. `when`-gated rules carry the gate in the Notes column.
+(broad peaks), treatment-only peak calling (no control samples). One row per
+upstream process; steps not ported are listed with reasons. `when`-gated
+rules carry the gate in the Notes column.
 
 | Upstream process | oxo-flow rule | Tool (version) | Notes |
 |---|---|---|---|
@@ -354,17 +415,17 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
 | MULTIQC | `multiqc` / `pe::multiqc_pe` | multiqc 1.13 | upstream mechanism replicated in private scratch: `multiqc_config.yml` plus a `results -> config.out_dir` symlink, `multiqc -f .`; config `path_filters` adapted to this port's `./results/` layout and work for relative or absolute out_dir; PE adds the PE fastqc/trimgalore patterns |
 | BWA_INDEX | `ref::bwa_index` | bwa 0.7.17 | identical (`bwa index -p`); when `prepare_reference = true` (default false — port takes pre-built indexes) |
 | CUSTOM_GETCHROMSIZES / CUSTOM_GENOME_FASTA_INDEX (prepare_genome) | `ref::custom_getchromsizes` | samtools 1.17 (envs/samtools.yaml pin) | `samtools faidx` on a scratch symlink to `config.reference` (never writes beside a read-only reference), `cut -f 1,2` into `config.fai` and `config.chrom_sizes`; when `prepare_reference = true` |
-| GENOME_BLACKLIST_REGIONS (mitochondrial filtering) | `mito::genome_blacklist_regions` | bedtools 2.30.0 | sortBed/complementBed over `config.raw_blacklist`, then optional chrM drop (`config.mito_name`, `keep_mito`); when `mito_name`/`raw_blacklist` set; consumed via `-L` by `bamtools_filter` |
+| GENOME_BLACKLIST_REGIONS (mitochondrial filtering) | `mito::genome_blacklist_regions` | bedtools 2.30.0 | sortBed/complementBed over `config.raw_blacklist` (or full genome when unset), then optional chrM drop (`config.mito_name`, `keep_mito`); when either `mito_name` or `raw_blacklist` is set; consumed via `-L` by `bamtools_filter` |
 | PRESEQ_LCEXTRAP | `qce::preseq_lcextrap` | preseq 3.1.2 | identical (`-verbose -bam -seed 1`; `-pe` when paired); when `skip_preseq = false` |
-| PICARD_COLLECTMULTIPLEMETRICS | `qce::picard_collectmultiplemetrics` | picard 3.0.0 | identical (5 metrics + PDFs into `picard_metrics/{,pdf}/`); when `skip_picard_metrics = false` |
+| PICARD_COLLECTMULTIPLEMETRICS | `qce::picard_collectmultiplemetrics` | picard 3.0.0 | identical (4 metrics + 4 PDFs into `picard_metrics/{,pdf}/`; SE only); when `skip_picard_metrics = false` |
 | GET_AUTOSOMES + ATAQV_ATAQV + ATAQV_MKARV | `qce::get_autosomes`, `qce::ataqv`, `qce::mkarv` | python 3.8.3, ataqv 1.3.1 | identical commands (`--ignore-read-groups`, mitochondrial-reference-name when `mito_name`; mkarv HTML index with absolute-safe json links for absolute `out_dir`); when `skip_ataqv = false` |
-| PLOT_MACS2_QC / PLOT_HOMER_ANNOTATEPEAKS | `qce::plot_macs2_qc` / `qce::plot_homer_annotatepeaks` | `envs/r-macs2-qc.yaml` | scripts copied verbatim from upstream `bin/`; when `skip_peak_qc = false` |
+| PLOT_MACS2_QC / PLOT_HOMER_ANNOTATEPEAKS | `qce::plot_macs2_qc` / `qce::plot_homer_annotatepeaks` | `envs/r-macs2-qc.yaml` | scripts copied verbatim from upstream `bin/`; when `skip_peak_qc = false` and `skip_peak_annotation = false` |
 | MULTIQC_CUSTOM_PEAKS | `qce::multiqc_custom_peaks` | multiqc headers | identical count/FRiP TSVs (`assets/multiqc/` headers copied verbatim); when `multiqc_custom_peaks = true` (port-only switch; upstream always emits) |
 | IGV | `qce::igv` | python 3.8.3 | `igv_files_to_session.py` copied verbatim, `--path_prefix '../../'`; when `skip_igv = false`; per-sample tracks from `config.samples_list`, merged tracks only when `merged_samples` is set and the merge branch is on, consensus BED only when `skip_consensus_peaks = false` (one `mLb_*` set — see below) |
 | MACS2_CONSENSUS_PEAKS | `cons::macs2_consensus` | `envs/macs2-consensus.yaml` | `sort + mergeBed -c 2,3,4,5,6,7,8,9 -o collapse...` → `macs2_merged_expand.py --min_replicates` → BED/SAF/UpSet plot (bin scripts verbatim); when `skip_consensus_peaks = false`, needs ≥ 2 samples |
 | SUBREAD_FEATURECOUNTS | `cons::subread_featurecounts` | subread 2.0.1 | identical (`-F SAF -O --fracOverlap 0.2 -s 0`, `-p` when paired); when `skip_consensus_peaks = false` |
 | DESEQ2_QC | `cons::deseq2_qc` | `envs/deseq2.yaml` | `deseq2_qc.r` verbatim (`--id_col 1 --count_col 7`, `--vst TRUE` when `deseq2_vst`); when `skip_consensus_peaks = false` and `skip_deseq2_qc = false` |
-| PICARD_MERGESAMFILES / BAM_MARKDUPLICATES_PICARD / BAM_BEDGRAPH_BIGWIG_BEDTOOLS_UCSC / BAM_PEAKS_CALL_QC_ANNOTATE_MACS2_HOMER / BED_CONSENSUS_QUANTIFY_QC_BEDTOOLS_FEATURECOUNTS_DESEQ2 (aliased `MERGED_REPLICATE_*`) | `merge_replicates` + the same downstream rules | picard 3.0.0, samtools 1.17, macs2 2.2.7.1, homer 4.11, bedtools 2.30.0, deepTools 3.5.1 | **ported** via oxo-flow `input_groups`: `merge_replicates` folds per-replicate BAMs by base id (`_REP\d+$` suffix), re-runs MarkDuplicates with `--REMOVE_DUPLICATES true` on the merged set (plus metrics), and writes the merged BAM to the canonical `{sample}.mLb.clN.sorted.bam` path; the regular chain then runs on merged AND per-replicate inputs (equivalent commands via oxo-flow). when `skip_merge_replicates = false` (default); see "Merged-replicate analysis" below for semantics and deviations |
+| PICARD_MERGESAMFILES / BAM_MARKDUPLICATES_PICARD / BAM_BEDGRAPH_BIGWIG_BEDTOOLS_UCSC / BAM_PEAKS_CALL_QC_ANNOTATE_MACS2_HOMER / BED_CONSENSUS_QUANTIFY_QC_BEDTOOLS_FEATURECOUNTS_DESEQ2 (aliased `MERGED_REPLICATE_*`) | `merge_replicates` + the same downstream rules | picard 3.0.0, samtools 1.17, macs2 2.2.7.1, homer 4.11, bedtools 2.30.0, deepTools 3.5.1 | **ported** via oxo-flow `input_groups`: `merge_replicates` folds per-replicate BAMs by base id (`_REP\d+$` suffix), re-runs MarkDuplicates with `--REMOVE_DUPLICATES true` on the merged set (plus metrics), and writes the merged BAM to the canonical `{sample}.mLb.clN.sorted.bam` path; the regular chain then runs on merged AND per-replicate inputs (equivalent commands via oxo-flow). when `skip_merge_replicates = false` (default) and `merged_samples` is non-empty; see "Merged-replicate analysis" below for semantics and deviations |
 | INPUT_CHECK (samplesheet_check) | — | — | **not ported** — pipeline plumbing; oxo-flow provides native `[[sample_groups]]` declaration + `validate` |
 | DUMP_SOFTWARE_VERSIONS | — | — | **not ported** — pipeline plumbing; oxo-flow has native version/audit mechanisms |
 | PREPARE_GENOME: GFFREAD, GUNZIP, UNTAR | `ref::gffread` / `ref::gunzip_gtf` / `ref::gunzip_gene_bed` / `ref::gunzip_tss_bed` / `ref::untar_bwa_index` | gffread 0.12.1 / gzip 1.13 (envs/core.yaml) / tar 1.34 | **ported** (when-gated): GFF3→GTF (upstream GFFREAD, `--keep-exon-attrs -F -T`, GTF written to `results/genome/index/ref.gtf` and declared by the GFF HOMER twins), `.gz` decompression (upstream GUNZIP semantics: `gzip -cd` — not `gunzip`, which preserves original group ownership), index tarball unpacking to the canonical declared prefix `results/genome/index/bwa/index.fa.{amb,ann,bwt,pac,sa}` (archive names/layouts normalized; declared inputs of `bwa_mem`/`bwa_mem_pe`). Activated by `gtf_src` / `gff` / `gene_bed_src` / `tss_bed_src` / `bwa_index_src` |
@@ -378,8 +439,25 @@ listed with reasons. `when`-gated rules carry the gate in the Notes column.
   `skip_ataqv`/`skip_picard_metrics`/`skip_igv`/`skip_consensus_peaks`/
   `skip_peak_qc` (default `true` = off) so the default plan stays the
   minimal main path. `skip_preseq = true` matches the upstream default
-  (preseq is off there too). Enabling a branch is a single config flag;
-  the live-verified run covers only this 15-rule default path.
+  (preseq is off there too). Enabling a branch normally takes one config
+  flag; the consensus/DESeq2 branch also needs `skip_deseq2_qc = false`,
+  and merged-replicate analysis needs declared `_REP\d+` samples plus a
+  non-empty `merged_samples`. The live-verified run covers only this
+  15-rule default path.
+- **No control/input-sample channel**: `macs2_callpeak` passes
+  `--treatment` only and never `--control`; peak calling is treatment-only.
+  Configure treatment samples only; there is no control-sample input or
+  config key.
+- **`min_trimmed_reads` is inert (not ported)**: accepted in `[config]`
+  (default `10000`) for upstream config compatibility, but no rule reads
+  it; samples with fewer trimmed reads are neither dropped nor failed.
+- **`save_trimmed` is inert; trimmed FASTQs are always published**:
+  accepted in `[config]` (default `false`) for upstream config
+  compatibility, but `trimgalore` / `pe::trimgalore_pe` unconditionally
+  publish trimmed FASTQs as alignment inputs
+  (`results/trimgalore/{sample}_trimmed.fq.gz`, or
+  `{sample}_1_val_1.fq.gz` / `{sample}_2_val_2.fq.gz` for paired-end);
+  setting `save_trimmed = false` does not remove them.
 - **Reference inputs**: upstream builds/derives the reference from
   `--genome` (iGenomes) at runtime; this port consumes pre-built files
   (`reference`, `fai`, `bwa_index` prefix, `gtf`, `gene_bed`, `tss_bed`,
@@ -614,12 +692,13 @@ rule_count consistency, off-by-default gates and README/metadata claims),
 and the executed evidence layer `test/run_branches.py`: the repo is copied
 into a temp sandbox, deterministic boundary stubs sit on `PATH` behind a
 fake conda wrapper, and the real engine runs the default path, core skip
-flags and full skip matrix, gated branches (paired, aligners, khmer,
-prepare_reference, gunzip/GFF twins, mito/blacklist, IGV, ataqv/mkarv,
-consensus/DESeq2, merged replicates), stale-output/failure/rerun cases and
-numeric/structural assertions; `test/test_audit_fixes.py` adds abs-path and
-scratch/FRiP checks. Stubs validate their inputs and log invocations; they
-do not implement the bioinformatics algorithms.
+flags (executed) and the full skip-matrix plans (dry-run), gated branches
+(paired, aligners, khmer, prepare_reference, gunzip/GFF twins,
+mito/blacklist, IGV, ataqv/mkarv, consensus/DESeq2, merged replicates),
+stale-output/failure/rerun cases and numeric/structural assertions;
+`test/test_audit_fixes.py` adds abs-path and scratch/FRiP checks. Stubs
+validate their inputs and log invocations; they do not implement the
+bioinformatics algorithms.
 
 The suite needs `oxo-flow`, `bash` and `python3`; it runs offline, uses
 temporary directories and does not delete pre-existing `results/`.

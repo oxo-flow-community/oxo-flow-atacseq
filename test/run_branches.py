@@ -1152,6 +1152,14 @@ def test_branch_extras():
     # reference gunzip branches
     sb = Sandbox("gunzip")
     try:
+        # The gunzip rules declare their outputs on committed fixture paths,
+        # so a sandbox copy whose uncompressed fixtures are newer than their
+        # .gz sources (checkout ordering) would plan them as up-to-date and
+        # the plan assertions below would fail. touch() each .gz source in
+        # the sandbox copy: test/run.sh normalizes the real tree before its
+        # own dry-runs, this covers standalone runs of this suite.
+        for gz in ("genes.gtf.gz", "gene.bed.gz", "tss.bed.gz"):
+            (sb.repo / "test" / "fixtures" / "genome" / gz).touch()
         args = ["--arg", "gtf_src=test/fixtures/genome/genes.gtf.gz",
                 "--arg", "gene_bed_src=test/fixtures/genome/gene.bed.gz",
                 "--arg", "tss_bed_src=test/fixtures/genome/tss.bed.gz"]

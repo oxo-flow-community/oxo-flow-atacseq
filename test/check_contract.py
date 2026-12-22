@@ -170,6 +170,32 @@ def parse_rules(text):
     return rules
 
 
+def parse_outputs(block):
+    """Return the declared output strings from one [[rules]] block."""
+    outputs = []
+    for match in re.finditer(r'(?ms)^output\s*=\s*\[(.*?)\]', block):
+        outputs.extend(re.findall(r'"([^"]+)"', match.group(1)))
+    return outputs
+
+
+def readme_section(text, start, end):
+    """Return the README slice between two markers (empty if start missing)."""
+    i = text.find(start)
+    if i < 0:
+        return ""
+    i += len(start)
+    j = text.find(end, i)
+    return text[i:] if j < 0 else text[i:j]
+
+
+def config_row(readme, key):
+    prefix = "| `%s` |" % key
+    for line in readme.splitlines():
+        if line.startswith(prefix):
+            return line
+    return ""
+
+
 def parse_includes(text):
     return re.findall(
         r'(?ms)^\[\[include\]\]\s*$.*?^\s*path\s*=\s*"([^"]+)"', text)
@@ -789,6 +815,254 @@ def main():
           "README still claims narrow_peak is honoured")
     check("narrow_peak = true" in readme and "rejected" in readme,
           "README must document narrow_peak rejection")
+
+    # F1: README Outputs/QC map must describe declared paths only.
+    declared = []
+    for rule in all_rules:
+        for path in parse_outputs(rule["block"]):
+            if path.startswith("{config.out_dir}/"):
+                declared.append(path[len("{config.out_dir}/"):])
+    check(bool(declared), "no declared output paths parsed from workflow")
+    top_dirs = sorted(set(p.split("/", 1)[0] for p in declared))
+    out_section = readme_section(readme, "### Outputs and QC",
+                                 "### Configuration")
+    check(bool(out_section), "README Outputs and QC section missing")
+    listed_dirs = re.findall(r"`(results/[^`]*/)`", out_section)
+    for listed in listed_dirs:
+        rel = listed[len("results/"):]
+        check(any(p.startswith(rel) for p in declared),
+              "README Outputs/QC lists undeclared directory %s" % listed)
+    for top in top_dirs:
+        check(("results/%s/" % top) in out_section,
+              "README Outputs/QC does not mention top-level output dir results/%s/" % top)
+    required_dirs = [
+        "results/bwa/library/samtools_stats/",
+        "results/bwa/merged_library/samtools_stats/",
+        "results/bwa/merged_library/picard_metrics/",
+        "results/bwa/merged_library/macs2/broad_peak/",
+        "results/bwa/merged_library/macs2/broad_peak/qc/",
+        "results/bwa/merged_library/macs2/broad_peak/consensus/",
+        "results/bwa/merged_library/macs2/broad_peak/consensus/deseq2/",
+        "results/bwa/merged_library/preseq/",
+        "results/bwa/merged_library/ataqv/broad_peak/",
+        "results/igv/broad_peak/",
+        "results/genome/",
+    ]
+    for req in required_dirs:
+        check(req in listed_dirs,
+              "README Outputs/QC missing declared directory %s" % req)
+    for bad in ("`results/bamqc/`", "`results/samtools/`",
+                "`results/picard_metrics/`", "`results/macs2/`",
+                "`results/consensus/`", "`results/deseq2/`",
+                "`results/ataqv/`", "`results/preseq/`"):
+        check(bad not in out_section,
+              "README Outputs/QC lists nonexistent top-level path %s" % bad)
+    check("results/multiqc/multiqc_report.html" in out_section,
+          "README Outputs/QC missing multiqc report path")
+    homer_path = ("results/bwa/merged_library/macs2/broad_peak/"
+                  "{sample}.mLb.clN_peaks.annotatePeaks.txt")
+    check(homer_path in out_section,
+          "README Outputs/QC must place HOMER annotation under macs2/broad_peak, not qc/")
+    check("HOMER annotation tables" not in out_section,
+          "README Outputs/QC still implies HOMER annotation is under qc/")
+    for needle in ("broadPeak", "gappedPeak", ".xls"):
+        check(needle in out_section,
+              "README Outputs/QC missing MACS2 output %s" % needle)
+    check(re.search(r"no\s+`\.pdf`\s+is a `macs2_callpeak` output", out_section)
+          is not None,
+          "README Outputs/QC must state that no PDF is a MACS2 callpeak output")
+    check("`*_peaks.broadPeak`, `.xls`, `.pdf`" not in readme,
+          "README still lists .pdf as a MACS2 callpeak output")
+    macs2_outs = parse_outputs(by_name.get("macs2_callpeak", {}).get("block", ""))
+    check(not any(p.endswith(".pdf") for p in macs2_outs),
+          "macs2_callpeak must not declare .pdf outputs")
+    check(any(p.endswith("_peaks.broadPeak") for p in macs2_outs),
+          "macs2_callpeak missing broadPeak output")
+
+    # R1/R2: Outputs/QC map must attribute declared paths accurately.
+    norm_out = re.sub(r"\s+", " ", out_section)
+    bwa_idx_outs = parse_outputs(by_name.get("bwa_index", {}).get("block", ""))
+    for ext in ("amb", "ann", "bwt", "pac", "sa"):
+        check("{config.bwa_index}.%s" % ext in bwa_idx_outs,
+              "ref::bwa_index must declare the index at config.bwa_index")
+    check(not any("genome/index/bwa" in p for p in bwa_idx_outs),
+          "ref::bwa_index must not declare results/genome/index/bwa")
+    untar_outs = parse_outputs(by_name.get("untar_bwa_index", {}).get("block", ""))
+    for ext in ("amb", "ann", "bwt", "pac", "sa"):
+        check("{config.out_dir}/genome/index/bwa/index.fa.%s" % ext in untar_outs,
+              "ref::untar_bwa_index must declare results/genome/index/bwa/index.fa.%s" % ext)
+    check("`prepare_reference` or `bwa_index_src`" not in norm_out,
+          "README Outputs/QC misattributes results/genome/index/bwa to prepare_reference")
+    check("unpacked from `bwa_index_src` by `ref::untar_bwa_index`" in norm_out,
+          "README Outputs/QC must attribute results/genome/index/bwa to bwa_index_src")
+    check("configured `bwa_index` prefix" in norm_out and
+          "{config.bwa_index}.{amb,ann,bwt,pac,sa}" in norm_out,
+          "README Outputs/QC must say prepare_reference writes at the bwa_index prefix")
+    check("config.fai` / `config.chrom_sizes" in norm_out,
+          "README Outputs/QC must mention prepare_reference fai/chrom_sizes outputs")
+    bowtie_outs = parse_outputs(by_name.get("bowtie2_align", {}).get("block", ""))
+    star_outs = parse_outputs(by_name.get("star_align", {}).get("block", ""))
+    chromap_outs = parse_outputs(by_name.get("chromap_align", {}).get("block", ""))
+    chromap_idx_outs = parse_outputs(by_name.get("chromap_index", {}).get("block", ""))
+    check(any(p.endswith("bwa/library/log/{sample}.bowtie2.log") for p in bowtie_outs),
+          "bowtie2_align must declare its results/bwa/library/log output")
+    star_logs = [p for p in star_outs if p.endswith((
+        "bwa/library/log/{sample}.Log.final.out",
+        "bwa/library/log/{sample}.Log.out",
+        "bwa/library/log/{sample}.Log.progress.out"))]
+    check(len(star_logs) == 3, "star_align must declare its three library/log outputs")
+    check(not any("bwa/library/log/" in p for p in chromap_outs),
+          "chromap_align must not declare log outputs")
+    check(not any("bwa/library/log/" in p for p in chromap_idx_outs),
+          "chromap_index must not declare log outputs")
+    check("alternative aligners also write their BAMs there and logs" not in norm_out,
+          "README Outputs/QC still claims all alternative aligners write logs")
+    check("Bowtie2 and STAR write logs under `results/bwa/library/log/`" in norm_out,
+          "README Outputs/QC must qualify library/log as Bowtie2 and STAR")
+    check(re.search(r"Chromap writes only the BAM \(no log file", norm_out) is not None,
+          "README Outputs/QC must state Chromap writes only the BAM and no log file")
+
+    # F2/F3: min_trimmed_reads and save_trimmed are inert and documented as
+    # such; trimmed FASTQs are always published by trimgalore.
+    wf_texts = [main_text]
+    for module in MODULE_NAMES:
+        wf_texts.append(read("modules/%s.oxoflow" % module))
+    scripts_dir = os.path.join(ROOT, "scripts")
+    for name in sorted(os.listdir(scripts_dir)):
+        if name.endswith((".py", ".r", ".sh")):
+            wf_texts.append(read(os.path.join("scripts", name)))
+    all_text = "\n".join(wf_texts)
+    divergences = readme_section(readme, "### Known divergences",
+                                 "## Merged-replicate analysis")
+    min_row = config_row(readme, "min_trimmed_reads")
+    check(bool(min_row), "README missing min_trimmed_reads config row")
+    check("unused" in min_row.lower() or "not ported" in min_row.lower() or
+          "no-op" in min_row.lower(),
+          "README min_trimmed_reads row must state it is unused/not ported")
+    check("dropped/fail-gated" not in min_row and "fail-gated" not in min_row,
+          "README min_trimmed_reads row still claims filtering")
+    check("`min_trimmed_reads`" in divergences and
+          ("inert" in divergences or "not ported" in divergences or
+           "unused" in divergences),
+          "README Known divergences must document inert min_trimmed_reads")
+    check("config.min_trimmed_reads" not in all_text,
+          "min_trimmed_reads documented as inert but referenced by workflow/source")
+    save_row = config_row(readme, "save_trimmed")
+    check(bool(save_row), "README missing save_trimmed config row")
+    check("unused" in save_row.lower() or "not ported" in save_row.lower(),
+          "README save_trimmed row must state it is unused/not ported")
+    check("always publishes" in save_row,
+          "README save_trimmed row must explain trimgalore always publishes FASTQs")
+    check("`save_trimmed`" in divergences and "always" in divergences,
+          "README Known divergences must document inert save_trimmed and always-published FASTQs")
+    check("config.save_trimmed" not in all_text,
+          "save_trimmed documented as inert but referenced by workflow/source")
+    tri = by_name.get("trimgalore", {})
+    check(any(p.endswith("_trimmed.fq.gz") for p in parse_outputs(tri.get("block", ""))),
+          "trimgalore must keep declaring trimmed FASTQ outputs")
+    check("save_trimmed" not in (tri.get("when") or ""),
+          "trimgalore publication must not depend on save_trimmed")
+    tri_pe = by_name.get("trimgalore_pe", {})
+    check(any("_val_1.fq.gz" in p for p in parse_outputs(tri_pe.get("block", ""))),
+          "trimgalore_pe must keep declaring trimmed FASTQ outputs")
+    check("save_trimmed" not in (tri_pe.get("when") or ""),
+          "trimgalore_pe publication must not depend on save_trimmed")
+
+    # F4: treatment-only peak calling and gated replicate QC are documented
+    # accurately; the workflow has no control-sample channel.
+    qc_section = readme_section(readme,
+                                "**QC checklist before interpreting peaks:**",
+                                "### Configuration")
+    check("no control" in qc_section.lower(),
+          "README QC checklist must state there is no control/input-sample channel")
+    check("treatment-only" in qc_section,
+          "README QC checklist must state treatment-only peak calling")
+    check("--control" in qc_section,
+          "README QC checklist must mention the absent --control option")
+    check("input/control samples" not in qc_section,
+          "README QC checklist still asks to verify control samples")
+    check("replicate correlation" not in qc_section,
+          "README QC checklist lists nonexistent replicate correlation")
+    check("skip_consensus_peaks = false" in qc_section and
+          "skip_deseq2_qc = false" in qc_section and "≥ 2 samples" in qc_section,
+          "README QC checklist must qualify replicate QC gating")
+    macs = by_name.get("macs2_callpeak", {})
+    check("--treatment {input[0]}" in macs.get("shell", "") and
+          "--control" not in macs.get("shell", ""),
+          "macs2_callpeak must remain treatment-only (no --control)")
+
+    # F5: gated-branch table activation values/counts and cross-references.
+    gated_section = readme_section(readme, "## Gated branches", "## Fidelity")
+    check(bool(gated_section), "README Gated branches section missing")
+    cons_rows = [line for line in gated_section.splitlines()
+                 if line.startswith("| `skip_consensus_peaks = false`")]
+    check(len(cons_rows) == 1,
+          "README Gated branches must have one skip_consensus_peaks row")
+    if cons_rows:
+        row = cons_rows[0]
+        for needle in ("+3", "mutually exclusive", "skip_peak_annotation",
+                       "cons::macs2_consensus", "cons::subread_featurecounts"):
+            check(needle in row,
+                  "README consensus row missing %r" % needle)
+        check("cons::deseq2_qc" not in row,
+              "README consensus row must not claim DESeq2 runs without skip_deseq2_qc=false")
+        check("(5" not in row,
+              "README consensus row still claims 5 rules run from skip_consensus_peaks alone")
+    deseq_rows = [line for line in gated_section.splitlines()
+                  if line.startswith("| `skip_deseq2_qc = false`")]
+    check(len(deseq_rows) == 1,
+          "README Gated branches must have a skip_deseq2_qc row")
+    if deseq_rows:
+        for needle in ("cons::deseq2_qc", "skip_consensus_peaks = false",
+                       "+1", "+4"):
+            check(needle in deseq_rows[0],
+                  "README skip_deseq2_qc row missing %r" % needle)
+    merged_rows = [line for line in gated_section.splitlines()
+                   if line.startswith("| `merged_samples = \"S1,S2\"`")]
+    check(len(merged_rows) == 1,
+          "README Gated branches must have a merged_samples row")
+    if merged_rows:
+        for needle in ("skip_merge_replicates = false", "merge_replicates",
+                       "Merged-replicate analysis"):
+            check(needle in merged_rows[0],
+                  "README merged_samples row missing %r" % needle)
+    check("(5, needs ≥ 2 samples)" not in readme,
+          "README still documents 5 consensus rules as simultaneously runnable")
+    for line in readme.splitlines():
+        m = re.match(r"^\| `([a-z0-9_]+)` \|", line)
+        if not m or "Gated branches" not in line:
+            continue
+        key = m.group(1)
+        pattern = r"`%s(?:\s*=|\s*`)" % re.escape(key)
+        check(re.search(pattern, gated_section) is not None,
+              "README config row %s points at Gated branches but has no row" % key)
+
+    # F6: raw_blacklist alone activates the mito rule.
+    raw_row = config_row(readme, "raw_blacklist")
+    check("either key alone activates" in raw_row,
+          "README raw_blacklist row must state either key alone activates the mito rule")
+    check("(with `mito_name`)" not in raw_row,
+          "README raw_blacklist row still says mito_name is required")
+    check("when either `mito_name` or `raw_blacklist` is set" in readme,
+          "README Fidelity row must document raw_blacklist/mito_name alternative gate")
+    mito = by_name.get("genome_blacklist_regions", {})
+    check("config.raw_blacklist != '' || config.mito_name != ''" in
+          (mito.get("when") or ""),
+          "mito rule gate must accept raw_blacklist or mito_name alone")
+
+    # Related output-claim accuracy: Picard CollectMultipleMetrics counts.
+    pcm_outs = parse_outputs(
+        by_name.get("picard_collectmultiplemetrics", {}).get("block", ""))
+    pcm_metrics = [p for p in pcm_outs if p.endswith("_metrics")]
+    pcm_pdfs = [p for p in pcm_outs if p.endswith(".pdf")]
+    check(len(pcm_metrics) == 4 and len(pcm_pdfs) == 4,
+          "picard CollectMultipleMetrics declared outputs changed; update README")
+    check("4 metrics + 4 PDFs" in readme,
+          "README must state 4 metrics + 4 PDFs for CollectMultipleMetrics")
+    check("5 metrics" not in readme,
+          "README still claims 5 Picard metrics")
+    check("insert-size distributions" not in readme,
+          "README still lists nonexistent insert-size distributions output")
 
     if errors:
         for error in errors:

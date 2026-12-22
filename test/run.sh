@@ -12,7 +12,25 @@ PYTHON=${PYTHON:-python3}
 # from a previous live run of main.oxoflow (e.g. the khmer branch's
 # results/genome/kmers.txt) silently flips `[run:` to `[skip: outputs
 # up-to-date]` on re-runs and breaks the assertions. CI clones are clean; local
-# and shared-server re-runs are not — start every suite from a clean slate.
+# and shared-server re-runs are not — start every suite from a clean slate,
+# preserving any pre-existing user outputs first.
+source test/lib_preserve.sh
+cleanup_on_exit() {
+    local rc=$?
+    local restore_rc=0
+    restore_outputs || restore_rc=$?
+    if [ "$restore_rc" -ne 0 ]; then
+        echo "ERROR: test/run.sh cleanup could not restore all pre-existing outputs (restore rc=$restore_rc); backup retained" >&2
+        if [ "$rc" -eq 0 ]; then
+            rc="$restore_rc"
+        fi
+    fi
+    exit "$rc"
+}
+trap cleanup_on_exit EXIT
+preserve_outputs results .oxo-flow logs
+echo "==> Output preservation safety checks"
+bash test/preserve_outputs_test.sh
 rm -rf results .oxo-flow logs
 
 echo "==> static contract checks (offline)"
@@ -47,6 +65,48 @@ grep -Eq 'mito::genome_blacklist_regions  \[skip: when condition false\]' /tmp/o
 grep -Eq 'cons::macs2_consensus  \[skip: when condition false\]' /tmp/oxo-dryrun-$$.txt
 grep -Eq 'qce::igv  \[skip: when condition false\]' /tmp/oxo-dryrun-$$.txt
 
+echo "==> dry-run: min_trimmed_reads/save_trimmed are inert (documented no-op)"
+# README/Known divergences mark both keys unused/not ported; overriding them
+# must not change the plan or suppress trimgalore publication.
+"$OXO" dry-run main.oxoflow --arg min_trimmed_reads=999999 --arg save_trimmed=true > /tmp/oxo-dryrun-inert-$$.txt 2>&1
+grep -Eq 'would run: 29([^0-9]|$)' /tmp/oxo-dryrun-inert-$$.txt
+grep -Eq 'trimgalore_cohort_S1  \[run:' /tmp/oxo-dryrun-inert-$$.txt
+
+echo "==> dry-run with consensus/DESeq2 enabled (gated row counts)"
+# skip_consensus_peaks=false adds +3 rules on the two-sample fixture
+# (macs2_consensus, GTF HOMER homer_annotatepeaks_consensus,
+# subread_featurecounts); deseq2_qc adds +1 only with skip_deseq2_qc=false;
+# the GTF/GFF HOMER twins are mutually exclusive.
+"$OXO" dry-run main.oxoflow --arg skip_consensus_peaks=false > /tmp/oxo-dryrun-cons-$$.txt 2>&1
+grep -Eq 'would run: 32([^0-9]|$)' /tmp/oxo-dryrun-cons-$$.txt
+for rule in 'cons::macs2_consensus' 'cons::homer_annotatepeaks_consensus' \
+            'cons::subread_featurecounts'; do
+    grep -Eq "$rule  \[run:" /tmp/oxo-dryrun-cons-$$.txt
+done
+grep -Eq 'cons::homer_annotatepeaks_consensus_gff  \[skip: when condition false\]' /tmp/oxo-dryrun-cons-$$.txt
+grep -Eq 'cons::deseq2_qc  \[skip: when condition false\]' /tmp/oxo-dryrun-cons-$$.txt
+
+"$OXO" dry-run main.oxoflow --arg skip_consensus_peaks=false --arg skip_deseq2_qc=false > /tmp/oxo-dryrun-cons-deseq-$$.txt 2>&1
+grep -Eq 'would run: 33([^0-9]|$)' /tmp/oxo-dryrun-cons-deseq-$$.txt
+grep -Eq 'cons::deseq2_qc  \[run:' /tmp/oxo-dryrun-cons-deseq-$$.txt
+
+"$OXO" dry-run main.oxoflow --arg skip_consensus_peaks=false --arg skip_peak_annotation=true > /tmp/oxo-dryrun-cons-noann-$$.txt 2>&1
+grep -Eq 'would run: 29([^0-9]|$)' /tmp/oxo-dryrun-cons-noann-$$.txt
+grep -Eq 'cons::macs2_consensus  \[run:' /tmp/oxo-dryrun-cons-noann-$$.txt
+grep -Eq 'cons::subread_featurecounts  \[run:' /tmp/oxo-dryrun-cons-noann-$$.txt
+grep -Eq 'cons::homer_annotatepeaks_consensus  \[skip: when condition false\]' /tmp/oxo-dryrun-cons-noann-$$.txt
+grep -Eq 'cons::homer_annotatepeaks_consensus_gff  \[skip: when condition false\]' /tmp/oxo-dryrun-cons-noann-$$.txt
+
+sed 's|^gtf = "test/fixtures/genome/genes.gtf"|gtf = ""|; s|^gff = ""|gff = "test/fixtures/genome/genes.gff"|; s|^skip_consensus_peaks = true|skip_consensus_peaks = false|' main.oxoflow > .cons-gff-test-tmp.oxoflow
+grep -q '^gtf = ""' .cons-gff-test-tmp.oxoflow
+grep -q '^gff = "test/fixtures/genome/genes.gff"' .cons-gff-test-tmp.oxoflow
+grep -q '^skip_consensus_peaks = false' .cons-gff-test-tmp.oxoflow
+"$OXO" dry-run .cons-gff-test-tmp.oxoflow > /tmp/oxo-dryrun-cons-gff-$$.txt 2>&1
+grep -Eq 'would run: 33([^0-9]|$)' /tmp/oxo-dryrun-cons-gff-$$.txt
+grep -Eq 'cons::homer_annotatepeaks_consensus  \[skip: when condition false\]' /tmp/oxo-dryrun-cons-gff-$$.txt
+grep -Eq 'cons::homer_annotatepeaks_consensus_gff  \[run:' /tmp/oxo-dryrun-cons-gff-$$.txt
+rm -f .cons-gff-test-tmp.oxoflow
+
 echo "==> dry-run with replicate samples instantiates the merged-replicate chain"
 # sample_groups replacement + merged_samples config (see README
 # 'Merged-replicate analysis'); the JSON plan lists instance names.
@@ -58,6 +118,12 @@ grep -Eq '"name": "merge_replicates(_cohort)?_(S1|S1_REP1)"' /tmp/oxo-dryrun-rep
 grep -Eq '"name": "merge_replicates(_cohort)?_(S2|S2_REP1)"' /tmp/oxo-dryrun-reps-$$.json
 grep -Eq '"name": "macs2_callpeak(_cohort)?_(S1|S1_REP1)"' /tmp/oxo-dryrun-reps-$$.json
 grep -Eq '"name": "ucsc_bedgraphtobigwig(_cohort)?_(S1|S1_REP1)"' /tmp/oxo-dryrun-reps-$$.json
+"$OXO" dry-run main.oxoflow --samples @test/fixtures/samples_replicates.csv --arg merged_samples=S1,S2 --arg skip_merge_replicates=true > /tmp/oxo-dryrun-reps-off-$$.txt 2>&1
+grep -Eq 'merge_replicates(_cohort)?_(S1|S1_REP1)  \[skip: when condition false\]' /tmp/oxo-dryrun-reps-off-$$.txt
+if grep -Eq 'merge_replicates(_cohort)?_[^ ]*  \[run:' /tmp/oxo-dryrun-reps-off-$$.txt; then
+    echo "skip_merge_replicates=true still scheduled merge_replicates"
+    exit 1
+fi
 
 echo "==> debug: expanded commands contain no literal {wildcards}"
 # debug prints the expanded plan to stderr too (stdout is machine output).
@@ -148,9 +214,15 @@ echo "==> dry-run with raw_blacklist set activates the mito_filter branch"
 sed 's|^raw_blacklist = ""|raw_blacklist = "test/fixtures/genome/gene.bed"|' main.oxoflow > .mito-test-tmp.oxoflow
 grep -q '^raw_blacklist = "test/fixtures/genome/gene.bed"' .mito-test-tmp.oxoflow
 "$OXO" dry-run .mito-test-tmp.oxoflow > /tmp/oxo-dryrun-mito-$$.txt 2>&1
+grep -Eq 'would run: 30([^0-9]|$)' /tmp/oxo-dryrun-mito-$$.txt
 grep -Eq 'genome_blacklist_regions  \[run:' /tmp/oxo-dryrun-mito-$$.txt
 grep -Eq 'bamtools_filter_cohort_S1  \[run:' /tmp/oxo-dryrun-mito-$$.txt
 rm -f .mito-test-tmp.oxoflow
+# Either key alone activates the rule: mito_name without raw_blacklist.
+"$OXO" dry-run main.oxoflow --arg mito_name=chrM > /tmp/oxo-dryrun-mitoname-$$.txt 2>&1
+grep -Eq 'would run: 30([^0-9]|$)' /tmp/oxo-dryrun-mitoname-$$.txt
+grep -Eq 'mito::genome_blacklist_regions  \[run:' /tmp/oxo-dryrun-mitoname-$$.txt
+grep -Eq 'bamtools_filter_cohort_S1  \[run:' /tmp/oxo-dryrun-mitoname-$$.txt
 
 echo "==> dry-run with a .tar.gz BWA index source activates the untar branch"
 # Upstream UNTAR_BWA_INDEX (prepare_genome.nf): when params.bwa_index ends with
@@ -166,11 +238,11 @@ grep -Eq 'bwa_mem_cohort_S1  \[run:' /tmp/oxo-dryrun-refuntar-$$.txt
 rm -f .refuntar-test-tmp.oxoflow
 
 echo "==> executed branch tests (real engine + deterministic boundary stubs)"
-# Covers default SE, every skip flag + full skip matrix, paired defaults and
-# paired gates, merged-replicate membership + MarkDuplicates, IGV/consensus,
-# tar-only BWA index, GFF HOMER twins, narrow_peak rejection, mito/blacklist
-# ordering, stale symlinks, failure injection/reruns, aligners, khmer,
-# prepare_reference and gunzip branches.
+# Covers default SE, every skip flag (executed) + full skip matrix (dry-run
+# plans), paired defaults and paired gates, merged-replicate membership +
+# MarkDuplicates, IGV/consensus, tar-only BWA index, GFF HOMER twins,
+# narrow_peak rejection, mito/blacklist ordering, stale symlinks, failure
+# injection/reruns, aligners, khmer, prepare_reference and gunzip branches.
 OXO="$OXO" "$PYTHON" test/run_branches.py
 OXO="$OXO" "$PYTHON" test/test_audit_fixes.py
 

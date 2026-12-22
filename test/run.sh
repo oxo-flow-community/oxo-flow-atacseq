@@ -17,7 +17,14 @@ PYTHON=${PYTHON:-python3}
 source test/lib_preserve.sh
 cleanup_on_exit() {
     local rc=$?
-    restore_outputs || true
+    local restore_rc=0
+    restore_outputs || restore_rc=$?
+    if [ "$restore_rc" -ne 0 ]; then
+        echo "ERROR: test/run.sh cleanup could not restore all pre-existing outputs (restore rc=$restore_rc); backup retained" >&2
+        if [ "$rc" -eq 0 ]; then
+            rc="$restore_rc"
+        fi
+    fi
     exit "$rc"
 }
 trap cleanup_on_exit EXIT

@@ -625,8 +625,11 @@ The suite needs `oxo-flow`, `bash` and `python3`; it runs offline, uses
 temporary directories and does not delete pre-existing `results/`.
 **Non-destructive:** `test/run.sh` backs up existing `results/`,
 `.oxo-flow/` and `logs/` to a sibling backup and restores them on exit
-(including on failure); `test/preserve_outputs_test.sh` verifies this and
-runs first. CI pins oxo-flow v0.38.0 with SHA-256 verification.
+(including on failure); if any restore step fails the backup is kept and
+reported and the suite exits nonzero. `test/preserve_outputs_test.sh`
+exercises nested/invalid paths, backup and restore failure injection
+(including the real `test/run.sh`) and runs first. CI pins oxo-flow v0.38.0
+with SHA-256 verification.
 
 ## Source
 
